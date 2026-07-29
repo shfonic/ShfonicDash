@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang=en>
+<head>
+<meta charset=utf-8>
+<meta name=viewport content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name=color-scheme content="dark light">
+<title>Shfonic Dash</title>
+
+<!-- Home-screen install (iOS reads apple-touch-icon + title; Android reads the manifest) -->
+<link rel=manifest href="./manifest.webmanifest">
+<link rel=apple-touch-icon href="./img/app-icon.png">
+<link rel=icon type=image/png href="./img/app-icon.png">
+<meta name=apple-mobile-web-app-title content="Shfonic Dash">
+<meta name=application-name content="Shfonic Dash">
+<meta name=apple-mobile-web-app-capable content=yes>
+<meta name=mobile-web-app-capable content=yes>
+<meta name=apple-mobile-web-app-status-bar-style content=black>
+<meta name=theme-color content="#000000">
+
+<!-- Apply saved theme + font-scale before first paint (mirrors web_app._THEME_JS,
+     localStorage only — the offline shell has no cookie/server). -->
+<script>
+(function(){
+  function ap(){try{
+    var t=localStorage.getItem('shfonic_theme')||'auto';
+    var f=parseFloat(localStorage.getItem('shfonic_fs'))||1;
+    var r=document.documentElement;
+    if(t==='light'||t==='dark')r.setAttribute('data-theme',t);else r.removeAttribute('data-theme');
+    r.style.setProperty('--fscale',f);
+  }catch(e){}}
+  window.applyPrefs=ap;
+  window.getPref=function(k){return localStorage.getItem(k==='sf_theme'?'shfonic_theme':'shfonic_fs');};
+  window.savePref=function(k,v){try{localStorage.setItem(k==='sf_theme'?'shfonic_theme':'shfonic_fs',v);}catch(e){}ap();};
+  ap();
+})();
+</script>
+
+<link rel=stylesheet href="./app.css">
+<style>
+  /* Stop iOS double-tap zoom (still allows scroll/pan). */
+  html, body { touch-action: manipulation; }
+  /* Centre the logo on every screen; back (left) + gear (right) flank it. */
+  header.top .wrap{position:relative}
+  header.top .brand{position:absolute;left:50%;transform:translateX(-50%)}
+  /* Back button in the header (shown on sub-pages) */
+  #backbtn{display:none;background:none;border:none;color:var(--amber);
+        font-family:var(--mono);font-size:15px;font-weight:600;letter-spacing:.04em;
+        line-height:1;cursor:pointer;padding:2px 4px 2px 0}
+  #backbtn.show{display:inline-block}
+  /* Boot + offline-shell chrome (on top of the shared design system in app.css) */
+  #boot{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;
+        justify-content:center;gap:14px;background:var(--bg);color:var(--text2);
+        font-family:var(--mono);z-index:50;text-align:center;padding:24px}
+  #boot .spin{width:26px;height:26px;border:2px solid var(--border);
+        border-top-color:var(--amber);border-radius:50%;animation:sp 0.8s linear infinite}
+  @keyframes sp{to{transform:rotate(360deg)}}
+  #boot .msg{font-size:12px;letter-spacing:.06em}
+  #boot #cancelsync{margin-top:6px;font-family:var(--mono);font-size:11px;
+        letter-spacing:.12em;text-transform:uppercase;color:var(--text2);
+        background:var(--panel);border:1px solid var(--border);border-radius:6px;
+        padding:8px 18px}
+  #boot.hide{display:none}
+  #viewer{position:fixed;inset:0;border:0;width:100%;height:100%;background:var(--bg);
+        z-index:40;display:none}
+  #viewer.show{display:block}
+  #vclose{position:fixed;top:calc(env(safe-area-inset-top) + 8px);right:10px;z-index:41;
+        display:none;font-family:var(--mono);font-size:11px;letter-spacing:.12em;
+        text-transform:uppercase;color:var(--text);background:var(--panel);
+        border:1px solid var(--border);border-radius:6px;padding:8px 12px}
+  #vclose.show{display:block}
+  /* Header import pill sits alongside the tabs */
+  .tab.imp{color:var(--amber)}
+  /* Unsynced-local-changes dot on the Sync tab */
+  #synclink.dirty::after{content:"\2022";margin-left:4px;color:var(--amber);
+        font-size:15px;line-height:0;vertical-align:middle}
+</style>
+</head>
+<body>
+
+<header class=top><div class=wrap>
+  <button id=backbtn aria-label="Back">&#8249; Back</button>
+  <a class=brand href="/app" aria-label="Shfonic Dash">
+    <img class="logo logo-dark" height=36 src="./img/logo-dark-header.png" alt="Shfonic Dash">
+    <img class="logo logo-light" height=36 src="./img/logo-light-header.png" alt="Shfonic Dash">
+  </a>
+  <a class="tab gear" href="/app/settings" title="Settings" style="margin-left:auto">&#9881;</a>
+</div></header>
+
+<main><div class=wrap id=app></div></main>
+
+<footer class=foot><span id=ver></span>Powered by Shfonic Dash</footer>
+
+<input type=file id=fileinput accept=".csv,.json,text/csv,application/json" multiple hidden>
+<input type=file id=restoreinput accept=".zip,application/zip" hidden>
+
+<iframe id=viewer title="Viewer"></iframe>
+<button id=vclose>&#8592; Back</button>
+
+<div id=boot>
+  <div class=spin></div>
+  <div class=msg id=bootmsg>Starting the engine…</div>
+  <button id=cancelsync style="display:none">Cancel</button>
+</div>
+
+<!-- Pyodide is self-hosted by the Pi (tools/vendor_pyodide.py) — no CDN, no internet. -->
+<script src="./pyodide/pyodide.js"></script>
+<script src="./app.js"></script>
+</body>
+</html>

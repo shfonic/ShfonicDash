@@ -809,10 +809,22 @@ class GameMenu:
             self._log_server.set_web_enabled(True)
             self._log_server.set_token(config_store.api_token(self._config))
             self._log_server.start(self._logs_dir)
-        url = self._log_server.url if self._log_server else ""
+        # Bring up the HTTPS PWA origin (:8766) the wizard hands off to, if setup
+        # has produced the cert — so it works without a dashboard restart.
+        if self._log_server is not None:
+            self._log_server.ensure_pwa_secure(self._logs_dir)
         code = config_store.api_token(self._config)
-        if url:
-            SettingsOverlay()._show_qr_modal(self._screen, url, code, self._flip)
+        if self._log_server is not None:
+            # Open a short-lived pairing session: the QR points at the setup
+            # wizard (http://<host>:8765/setup?token=…), and the cert download is
+            # reachable ONLY while this QR is shown. Always closed on dismiss.
+            token = self._log_server.start_setup()
+            setup_url = config_store.setup_url(self._config, token)
+            try:
+                SettingsOverlay()._show_qr_modal(self._screen, setup_url, code,
+                                                 self._flip)
+            finally:
+                self._log_server.end_setup()
         self._last_activity = time.time()
 
     def _draw_power_icon(self, rect: pygame.Rect, hovered: bool):
@@ -1368,6 +1380,28 @@ class GameMenu:
             _, _, total = records.rebuild()
             return total
 
+        def _setup_offline() -> str:
+            """Build/rebuild the offline phone app (tools/setup_offline.py), then
+            bring the HTTPS server up. Returns '' on success, else a short error
+            for the settings button to show."""
+            import os
+            import subprocess
+            import sys
+            root = os.path.join(os.path.dirname(__file__), "..", "..")
+            script = os.path.join(root, "tools", "setup_offline.py")
+            try:
+                r = subprocess.run([sys.executable, script],
+                                   capture_output=True, text=True, timeout=900)
+            except Exception as e:
+                return str(e)[:44]
+            if r.returncode != 0:
+                tail = (r.stderr or r.stdout or "setup failed").strip().splitlines()
+                return (tail[-1] if tail else "setup failed")[:44]
+            if self._log_server is not None:
+                # reload (not just ensure) so a freshly regenerated cert is served.
+                self._log_server.reload_secure(self._logs_dir)
+            return ""
+
         result = SettingsOverlay().run(
             self._screen,
             current_flip=self._flip,
@@ -1383,6 +1417,7 @@ class GameMenu:
             share_window_days=window,
             on_window_change=_on_window,
             on_rebuild_index=_rebuild_index if self._logs_dir else None,
+            on_setup_offline=_setup_offline,
             show_session_summary=cfg.get("show_session_summary", True),
             debrief_enabled=cfg.get("debrief_enabled", True),
             screensaver_enabled=cfg.get("screensaver_enabled", True),
@@ -1390,6 +1425,10 @@ class GameMenu:
             show_sync_button=self._show_sync,
             web_app_mode=web_mode,
             on_web_mode_change=_on_web_mode,
+            start_setup=(self._log_server.start_setup
+                         if self._log_server is not None else None),
+            end_setup=(self._log_server.end_setup
+                       if self._log_server is not None else None),
             pairing_code=config_store.api_token(cfg),
             games=[{"id": g["id"], "name": g["name"]} for g in _GAMES],
             enabled_games=cfg.get("enabled_games") or {},

@@ -11,7 +11,7 @@ Rules for this package:
   - Pure standard library only — no pygame, no Pythonista modules.
   - Python 3.10 floor (Pythonista 3.4); the Pi runs newer but the shared
     code must not use 3.11+ syntax.
-  - Edit only in ShfonicDash/src/sessionlog/. The companion's copy
+  - Edit only in SimRacingTelemetry/src/sessionlog/. The companion's copy
     is overwritten by sync_shared.py and guarded by a manifest drift test.
 
 Modules:

@@ -14,7 +14,7 @@
     --bg: #0a0d12; --panel: #10151d; --panel2: #161c26; --line: #232b38;
     --line2: #313b4b; --text: #e7edf5; --muted: #8b95a6; --dim: #5b6576;
     --accent: #ffb300;
-    --left: #5a96f5; --right: #f5963f; --ideal: #58d980;
+    --left: #5a96f5; --right: #f5963f; --ideal: #58d980; --pit: #c678dd;
     --sf: #ffffff; --sector: #e6cf46; --surface: rgba(120,140,170,0.10);
     --best: #ff5db1; --flashback: #59a9ff; --danger: #ff5b5b; --contact: #f5963f;
     --hud-bg: rgba(10,13,18,0.72);
@@ -26,7 +26,7 @@
     --bg: #f4f6f9; --panel: #ffffff; --panel2: #eceff4; --line: #d6dbe2;
     --line2: #c2cad4; --text: #171c23; --muted: #566171; --dim: #8a92a0;
     --accent: #b07800;
-    --left: #2e6fd4; --right: #cf6a17; --ideal: #2f9e57;
+    --left: #2e6fd4; --right: #cf6a17; --ideal: #2f9e57; --pit: #9a4fb5;
     --sf: #3a4048; --sector: #9a8500; --surface: rgba(40,70,110,0.08);
     --best: #c0267e; --flashback: #1f6fd0; --danger: #d63a3a; --contact: #cf6a17;
     --hud-bg: rgba(255,255,255,0.9);
@@ -262,6 +262,7 @@ const LAP_COLORS = ["#ffb300","#59d3e6","#a78bfa","#ff5db1","#f5963f",
 const LAYERS = [
   { key: "ideal",   label: "Racing line", css: "--ideal", on: true },
   { key: "edges",   label: "Track edges", css: "--left",  on: true },
+  { key: "pit",     label: "Pit lane",   css: "--pit",  on: true },
   { key: "sections",label: "Corner labels", css: "--accent", on: true },
   { key: "sectors", label: "Sector markers", css: "--sector", on: false },
   { key: "events",  label: "Incidents", css: "--danger", on: true },
@@ -273,6 +274,7 @@ const vis = Object.fromEntries(LAYERS.map(l => [l.key, l.on]));
 function total() { return (TRACK && TRACK.game_track_length_m) || 1; }
 function allPoints(t) {
   return [...(t.left_edge||[]), ...(t.right_edge||[]), ...(t.racing_line||[]),
+          ...(t.pit_lane||[]),
           ...LAPS.filter(l => l.driven).flatMap(l => l.driven)];
 }
 function computeVB(t) {
@@ -514,6 +516,13 @@ function render() {
       "stroke-width": 1.5*s, "stroke-opacity": .5 });
   }
 
+  // Pit lane — an open (non-closed) dashed path, matching the track editor, so
+  // the recorded entry/lane/exit shows against the driven line.
+  if (vis.pit && t.pit_lane && t.pit_lane.length)
+    add("path", { d: smoothPath(t.pit_lane, false), fill:"none", stroke: cssv("--pit"),
+      "stroke-width": 2.5*s, "stroke-opacity": .85, "stroke-linejoin": "round",
+      "stroke-linecap": "round", "stroke-dasharray": `${6*s} ${4*s}` });
+
   if (vis.ideal && t.racing_line.length)
     add("path", { d: smoothPath(t.racing_line, true), fill:"none", stroke: cssv("--ideal"),
       "stroke-width": 2.5*s, "stroke-opacity": .95, "stroke-linejoin": "round" });
@@ -584,13 +593,14 @@ function fmtSector(sec) {
 }
 function chips() {
   const ss = (DATA && DATA.session) || {};
+  const hasLen = TRACK && TRACK.game_track_length_m;
   const rows = [
     ["Game", (ss.game || (TRACK && TRACK.game) || "").toUpperCase() || "—"],
     ["Class", ss.title || DATA.car_class || "—"],
     ["Session", (ss.session_type || "").toUpperCase() || "—"],
     ["Laps", String(LAPS.length)],
-    ["Length", fmt(total()) + " m"],
   ];
+  if (hasLen) rows.push(["Length", fmt(total()) + " m"]);
   $("chips").innerHTML = rows.map(([k,v]) => `<span class="chip">${k} <b>${esc(v)}</b></span>`).join("");
 }
 function esc(s) { return String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
@@ -698,9 +708,14 @@ function resolveRacingLine(t, carClass) {
   return (e && e.racing_line) || [];
 }
 function loadData(data) {
-  if (!data || !data.track) { updateHud("No track in that data."); return; }
+  // A session draws if it has a track map OR at least one raw driven path (W
+  // rows) — the path is in world coordinates, so it renders on its own and a
+  // track map dropped on later lines up in the same space.
+  if (!data || (!data.track && !(data.laps || []).some(l => l && l.path))) {
+    updateHud("No track or driven line in that data."); return;
+  }
   DATA = data;
-  TRACK = data.track;
+  TRACK = data.track || {};
   ORI = Number(TRACK.orientation) || 0;      // cosmetic display rotation, baked into the map
   ["left_edge","right_edge","sectors"].forEach(k => TRACK[k] = TRACK[k] || []);
   TRACK.racing_line = resolveRacingLine(TRACK, data.car_class);
@@ -709,11 +724,15 @@ function loadData(data) {
   const best = data.best_num;
   LAPS = (data.laps || []).map((lap, i) => {
     const offsets = lap.offsets || [];
+    // Prefer the raw driven path (world coords, W rows): it is the true line,
+    // never distorted by a racing-line re-record. Fall back to reconstructing
+    // from the offset profile for older sessions recorded before the path.
+    const driven = (lap.path && lap.path.length) ? lap.path
+                 : ((NORMALS.length && offsets.length) ? drivenLine(offsets) : null);
     return {
       num: lap.num, time: lap.time, invalid: !!lap.invalid,
-      s1: lap.s1, s2: lap.s2, s3: lap.s3, offsets,
+      s1: lap.s1, s2: lap.s2, s3: lap.s3, offsets, driven,
       color: LAP_COLORS[i % LAP_COLORS.length],
-      driven: (NORMALS.length && offsets.length) ? drivenLine(offsets) : null,
       best: best != null && lap.num === best,
       on: best != null ? lap.num === best : i === 0,   // best only by default
     };

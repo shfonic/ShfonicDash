@@ -1,6 +1,6 @@
 """
 Shfonic Dash sessionlog — SQLite session index (shared library; canonical
-home is ShfonicDash/src/sessionlog/, vendored into the companion
+home is SimRacingTelemetry/src/sessionlog/, vendored into the companion
 app by sync_shared.py — see the package docstring).
 
 A disposable index over a directory of session CSVs, used so session lists,

@@ -1,5 +1,5 @@
 """Shfonic Dash sessionlog — racing-line adherence (shared library; canonical
-home is ShfonicDash/src/sessionlog/, vendored into the companion by
+home is SimRacingTelemetry/src/sessionlog/, vendored into the companion by
 sync_shared.py — see the package docstring).
 
 During an F1 session at a mapped track, the dashboard records how far the player
@@ -187,6 +187,15 @@ def best_line_offsets(session):
     ``None`` when the session recorded no line data."""
     best = _best_clean_profiled(_profiled_laps(session))
     return best['offsets'] if best else None
+
+
+def best_world_path(session):
+    """The raw driven path (``[[x, z], …]`` world metres) of the session's
+    fastest clean drawable lap — the true driven line for the mini-map, needing
+    no racing line and immune to a racing-line re-record — or ``None`` when the
+    session recorded no driven path (older sessions predating the ``W`` row)."""
+    best = _best_clean_profiled(_line_laps(session))
+    return best['path'] if best and best.get('path') else None
 
 
 def corner_deviations(session, track_map):
@@ -455,36 +464,70 @@ def session_map_geometry(track_map, car_class, events=None, offsets=None,
             'bounds': trackmap._bounds_of(racing, player or [])}
 
 
+def _line_laps(session):
+    """Completed laps that carry *some* drawable line, as
+    ``[{num, time, invalid, s1, s2, s3, offsets, path}]``. A lap qualifies if it
+    has a raw driven ``path`` (world (x, z) metres, from a ``W`` row) **or** an
+    offset profile (metres per station, from a ``P`` row). ``path`` is preferred
+    by renderers — it is the true driven line, needs no racing line and does not
+    distort when the racing line is re-recorded; ``offsets`` remain for older
+    sessions recorded before the driven path and for the coaching numbers."""
+    out = []
+    for lap in session.get('laps') or []:
+        offs = lap.get('line_offsets')
+        path = lap.get('world_path')
+        if not offs and not path:
+            continue
+        out.append({'num': lap.get('num'), 'time': lap.get('time'),
+                    'invalid': _lap_invalid(lap),
+                    's1': lap.get('s1'), 's2': lap.get('s2'),
+                    's3': lap.get('s3'),
+                    'offsets': offs or None,
+                    'path': [[x, z] for x, z in path] if path else None})
+    return out
+
+
 def session_line_export(session, track_map):
     """Package a parsed session and its track map into the data object the HTML
     **session line viewer** consumes (``session_viewer.html`` in the
-    ShfonicDashTracks repo): the full track map, every profiled lap's offset
-    profile and sector times, and the session's incident markers, so the viewer
-    can overlay each driven line against the racing line, filter laps, and show
-    where events happened.
+    ShfonicDashTracks repo): the track map (may be ``None``), every drawable
+    lap's driven path / offset profile and sector times, and the session's
+    incident markers, so the viewer can draw each driven line — over the racing
+    line when there is one, or on its own when there is not — filter laps, and
+    show where events happened.
 
-      {'track':      <track map dict, unchanged>,
+      {'track':      <track map dict, or None when no map is recorded yet>,
        'car_class':  <driven class — which racing line to compare against>,
        'session':    {'title', 'session_type', 'game', 'track'},
-       'best_num':   <lap number of the fastest clean profiled lap, or None>,
-       'laps':       [{'num', 'time', 'invalid', 's1', 's2', 's3', 'offsets'}, …],
-       'events':     [{'distance', 'kind', 'lap_num'}, …]}   # offsets: metres
+       'best_num':   <lap number of the fastest clean drawable lap, or None>,
+       'laps':       [{'num','time','invalid','s1','s2','s3','offsets','path'}, …],
+       'events':     [{'distance', 'kind', 'lap_num'}, …]}
 
-    Returned for **any** session with a recorded racing line, not just the F1
-    hotlap/qualifying ones that carry per-lap profiles — a race or practice with
-    no ``laps`` still shows the circuit and its incident markers (``events``),
-    which is the point of the map for races. ``None`` only when there is no track
-    map or the map has no racing line to draw against. Sector times drive the
-    wide-screen sector columns and theoretical-best highlighting; the viewer does
-    the driven-line reconstruction itself (same ``racing_line[i] + offset·normal[i]``
-    as :func:`player_line_geometry`), so the Pi, the companion and the browser
-    all draw the identical line."""
-    if not track_map or not _resolve_racing_line(track_map, session.get('car_class')):
+    ``path`` is the raw driven line in world metres (preferred); ``offsets`` is
+    the per-station offset in metres (fallback / coaching). Returned whenever the
+    session has **either** a racing line to draw against **or** at least one lap
+    with a raw driven path — so a brand-new track with no map still shows the
+    lines the driver just drove, and dropping a track map on top later lines up
+    automatically (same world coordinates). ``events`` need the map's geometry to
+    place, so they are empty until a map exists. The viewer reconstructs a
+    driven line from ``offsets`` the same way :func:`player_line_geometry` does
+    (``racing_line[i] + offset·normal[i]``), so Pi, companion and browser agree."""
+    laps = _line_laps(session)
+    has_line = bool(track_map and _resolve_racing_line(track_map,
+                                                       session.get('car_class')))
+    if not has_line and not any(lap['path'] for lap in laps):
         return None
-    laps = _profiled_laps(session)
     best = _best_clean_profiled(laps)
+    # Trim redundant offsets: when a lap carries a raw driven path the viewer
+    # draws that and never reconstructs from the offset profile, so shipping both
+    # just bloats the payload — roughly doubling it on a multi-lap session, which
+    # is what tipped the Pythonista WebView over. Keep offsets only as the
+    # fallback for older laps that have no path.
+    for lap in laps:
+        if lap['path']:
+            lap['offsets'] = None
     return {
-        'track': track_map,
+        'track': track_map if has_line else None,
         'car_class': session.get('car_class'),
         'session': {
             'title': session.get('car_class_name') or session.get('car_class'),
@@ -493,11 +536,8 @@ def session_line_export(session, track_map):
             'track': session.get('track'),
         },
         'best_num': best['num'] if best else None,
-        'laps': [{'num': lap['num'], 'time': lap['time'],
-                  'invalid': lap['invalid'], 's1': lap['s1'], 's2': lap['s2'],
-                  's3': lap['s3'], 'offsets': lap['offsets']}
-                 for lap in laps],
-        'events': map_events(session, track_map),
+        'laps': laps,
+        'events': map_events(session, track_map) if has_line else [],
     }
 
 

@@ -1,6 +1,6 @@
 """
 Shfonic Dash sessionlog — pre-session goals (shared library; canonical
-home is ShfonicDash/src/sessionlog/, vendored into the companion
+home is SimRacingTelemetry/src/sessionlog/, vendored into the companion
 app by sync_shared.py — see the package docstring).
 
 Builds the "NEXT GOAL" content shown before a session starts (the Pi's

@@ -17,8 +17,10 @@ Design notes
   finalising a lap's buffer on completion and discarding it on a rewind/restart.
 * **Pure logic + stdlib only** (no pygame), so it is unit-testable and mirrors
   ``LapTracker`` / ``LapDeltaTracker``.
-* Only frames with valid world position and a non-negative lap distance are
-  buffered (the Time-Trial run-up before the S/F line is skipped).
+* Only on-track frames with valid world position and a non-negative lap
+  distance are buffered — the Time-Trial run-up before the S/F line and
+  pit-lane frames (``in_pits``) are skipped (the pit lane sits ~20 m off the
+  racing line and would alias into the pit-straight stations).
 
 Offsets are stored as integer **decimetres** (metres × 10) — the unit written to
 the CSV — bounded to a sane range so a projection glitch can't emit a wild value.
@@ -103,7 +105,14 @@ class LineTracker:
                 self._buf = []
             elif isinstance(ev, (Rewind, Restart)):
                 self._buf = []
-        if data.pos_valid and data.lap_distance >= 0.0:
+        # Skip pit-lane frames: the pit lane runs parallel to the pit straight
+        # at the same lap distance, so a car in the pits sits ~20 m off the
+        # racing line. Buffering those frames aliases the on-track and pit-lane
+        # samples that share a station near S/F, producing a violent squiggle in
+        # the reconstructed line on out-/in-laps (practice & qualifying). The
+        # track recorder and session logger exclude pit frames for the same
+        # reason; the resampler bridges straight across the un-driven S/F gap.
+        if data.pos_valid and data.lap_distance >= 0.0 and not data.in_pits:
             off = signed_offset((data.pos_x, data.pos_z), self._line)
             self._buf.append((data.lap_distance, off))
 

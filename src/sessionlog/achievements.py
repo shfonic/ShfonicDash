@@ -1,6 +1,6 @@
 """
 Shfonic Dash sessionlog — achievements (shared library; canonical home
-is ShfonicDash/src/sessionlog/, vendored into the companion app by
+is SimRacingTelemetry/src/sessionlog/, vendored into the companion app by
 sync_shared.py — see the package docstring).
 
 Career-wide badges computed deterministically from the session archive:

@@ -104,7 +104,7 @@ class TestPages:
         d, _ = logs_dir
         html = web_app.render_home(d)
         _assert_well_formed(html)
-        assert "SESSIONS" in html and "TROPHIES" in html
+        assert "/app/sessions" in html and "/app/trophies" in html
 
     def test_sessions_list_renders_the_session(self, logs_dir):
         d, _ = logs_dir
@@ -167,8 +167,8 @@ class TestHubPages:
         html = web_app.render_home(d)
         _assert_well_formed(html)
         assert "class=av" in html                    # avatar SVG
-        assert "OVERALL" in html
-        assert "SESSIONS" in html
+        assert "Driver Rating" in html               # hero grade caption
+        assert "/app/sessions" in html               # career strip → all sessions
 
     def test_settings_has_theme_and_size(self):
         html = web_app.render_settings()
@@ -222,6 +222,56 @@ class TestHubPages:
         assert "/app/session/" in html                # tappable earning session
         assert "Earned" in html and "Silver" in html
 
+
+class TestPagination:
+    def test_as_page_defaults_and_clamps(self):
+        assert web_app._as_page(None) == 1
+        assert web_app._as_page("junk") == 1
+        assert web_app._as_page("0") == 1
+        assert web_app._as_page("3") == 3
+
+    def test_page_slice_splits_and_clamps(self):
+        items = list(range(45))                       # 3 pages of 20/20/5
+        p1, page, total = web_app._page_slice(items, 1)
+        assert page == 1 and total == 3 and p1 == items[:20]
+        p3, page, total = web_app._page_slice(items, 3)
+        assert page == 3 and p3 == items[40:]
+        # too-large page clamps to the last page (never an empty list)
+        p, page, total = web_app._page_slice(items, 99)
+        assert page == 3 and p == items[40:]
+
+    def test_page_slice_single_page(self):
+        items = list(range(5))
+        p, page, total = web_app._page_slice(items, 1)
+        assert total == 1 and p == items
+
+    def test_pager_hidden_for_single_page(self):
+        assert web_app._pager("/app/sessions", 1, 1) == ""
+
+    def test_pager_links_preserve_query(self):
+        html = web_app._pager("/app/sessions?game=f1_25", 2, 3)
+        assert "/app/sessions?game=f1_25&page=1" in html    # prev
+        assert "/app/sessions?game=f1_25&page=3" in html    # next
+        assert "PAGE 2 / 3" in html
+
+    def test_pager_bare_path_uses_question_mark(self):
+        html = web_app._pager("/app/favourites", 1, 2)
+        assert "/app/favourites?page=2" in html             # next only
+        assert 'mnav off' in html                           # prev disabled
+
+    def test_sessions_paginates_over_many(self, logs_dir, monkeypatch):
+        d, _ = logs_dir
+        rows = [{"filename": f"s{i}.csv", "game": "f1_25",
+                 "game_name": "F1 25", "date": None, "lap_count": 3}
+                for i in range(25)]
+        monkeypatch.setattr(web_app, "_load_rows", lambda _d: rows)
+        html = web_app.render_sessions(d, page="1")
+        _assert_well_formed(html)
+        assert "PAGE 1 / 2" in html
+        assert html.count("class=srow") == 20               # first page = 20 rows
+        html2 = web_app.render_sessions(d, page="2")
+        assert html2.count("class=srow") == 5               # remainder
+
     def test_trophy_detail_unknown_is_friendly(self, logs_dir):
         d, _ = logs_dir
         html = web_app.render_trophy(d, "no_such_badge")
@@ -254,19 +304,12 @@ class TestHubPages:
     def test_detail_has_share(self, logs_dir):
         d, fname = logs_dir
         html = web_app.render_session(d, fname)
-        assert "sharebtn" in html
+        # Share icon in the header opens the OS share sheet with the brief
+        # embedded — no separate share screen (removed).
+        assert "sharebtn" in html and "sharesrc" in html
+        assert "navigator.share" in html
         assert "AI ANALYSIS GUIDANCE" in _share_probe(d, fname)   # canonical brief
-        # the detail links to the dedicated share screen (no inline clipboard JS,
-        # which fails over plain http)
-        assert f"/app/session/{fname}/share" in html
-
-    def test_share_screen_has_textarea_and_copy(self, logs_dir):
-        d, fname = logs_dir
-        html = web_app.render_share(d, fname)
-        _assert_well_formed(html)
-        assert "sharearea" in html                    # selectable textarea
-        assert "copybtn" in html and "execCommand" in html   # http-safe copy
-        assert "AI ANALYSIS GUIDANCE" in html         # the canonical brief itself
+        assert "/share" not in html
 
 
 def _share_probe(d, fname):

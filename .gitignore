@@ -37,5 +37,10 @@ src/downloaded/
 AzuriteConfig
 __azurite_db_table__.json
 
-# Screenshot preview gallery (scratch — README images live in docs/)
-screenshots/
+# Web-companion PWA build output (regenerate with build_pwa.py)
+pwa/dist/
+
+# Self-signed TLS cert for the offline-PWA HTTPS server (local only)
+certs/
+# Vendored Pyodide runtime (fetched by tools/vendor_pyodide.py)
+pwa/vendor/

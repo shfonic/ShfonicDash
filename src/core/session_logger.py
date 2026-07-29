@@ -6,8 +6,9 @@ from datetime import datetime, timedelta
 
 from core.lap_tracker import LapCompleted, LapInvalidated, LapTracker, Restart, Rewind
 from core.line_tracker import LineTracker
+from core.raw_line_tracker import RawWorldLineTracker
 from core.telemetry_model import TelemetryData
-from sessionlog import trackmap
+from sessionlog import circuits, trackmap
 from version import __version__
 
 _LOG_VERSION = 1
@@ -134,6 +135,7 @@ class SessionLogger:
         self._current_session_type = ""
         self._tracker = LapTracker()        # lap completion / rewind detection
         self._line_tracker: LineTracker | None = None   # racing-line adherence
+        self._raw_line_tracker: RawWorldLineTracker | None = None  # raw driven path
         self._grid_written = False
         self._lap_header_written = False
         self._last_participants: list = []
@@ -252,6 +254,8 @@ class SessionLogger:
         # lap/rewind events rather than re-detecting them) before draining them.
         if self._line_tracker is not None:
             self._line_tracker.update(data, events)
+        if self._raw_line_tracker is not None:
+            self._raw_line_tracker.update(data, events)
         for event in events:
             if isinstance(event, Rewind):
                 self._rewind_count += 1
@@ -271,6 +275,10 @@ class SessionLogger:
                     profile = self._line_tracker.take(event.num)
                     if profile:
                         self._write_path(event.num, profile)
+                if self._raw_line_tracker is not None:
+                    wpath = self._raw_line_tracker.take(event.num)
+                    if wpath:
+                        self._write_world_path(event.num, wpath)
 
         # Highest assist level seen this lap — a running max, folded in every
         # frame (after LapCompleted has read/reset it above, so a frame that
@@ -389,6 +397,7 @@ class SessionLogger:
         self._current_track = data.track
         self._tracker.reset()
         self._line_tracker = None
+        self._raw_line_tracker = None
         self._grid_written = False
         self._lap_header_written = False
         self._last_participants = []
@@ -463,14 +472,24 @@ class SessionLogger:
             tmap = trackmap.find_map(data.game, data.track)
         except Exception:
             tmap = None
+
+        # Raw driven path (W rows): armed whenever this game populates world
+        # position, **independent of any recorded track map** — that is the
+        # point, a session with no map still stores its true line, and the path
+        # survives a later racing-line re-record. Prefer the map's length, else
+        # the known circuit length; 0.0 lets the tracker self-scale off the lap.
+        map_length = (tmap or {}).get("game_track_length_m") or 0.0
+        length = map_length or (circuits.length_m(data.game, data.track) or 0.0)
+        self._raw_line_tracker = RawWorldLineTracker(length)
+
+        # Racing-line offset profile (P rows): needs a recorded line for the class.
         if not tmap:
             return
         entry = trackmap.resolve_line(tmap, data.game, data.car_class)
         racing_line = entry.get("racing_line")
-        length = tmap.get("game_track_length_m") or 0.0
-        if not racing_line or not length:
+        if not racing_line or not map_length:
             return
-        tracker = LineTracker(racing_line, length)
+        tracker = LineTracker(racing_line, map_length)
         if not tracker.active:
             return
         self._line_tracker = tracker
@@ -544,6 +563,18 @@ class SessionLogger:
         if self._writer is None:
             return
         self._writer.writerow(["P", lap_num] + list(offsets))
+        self._file.flush()
+
+    def _write_world_path(self, lap_num: int, path: list) -> None:
+        """One `W` row: the completed lap's raw driven path as flat world
+        coordinates (x0,z0,x1,z1,…) in decimetres, one point per station. Unlike
+        the `P` row it needs no racing line, so it is written for every mapped
+        game session and draws the true driven line even before a track is
+        recorded — and it never distorts when the racing line is re-recorded."""
+        if self._writer is None:
+            return
+        flat = [c for pt in path for c in pt]
+        self._writer.writerow(["W", lap_num] + flat)
         self._file.flush()
 
     def _write_event(self, lap_num: int, lap_time: float, event_type: str,

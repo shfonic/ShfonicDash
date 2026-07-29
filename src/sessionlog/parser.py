@@ -1,6 +1,6 @@
 """
 Shfonic Dash sessionlog — session log parser (shared library; canonical
-home is ShfonicDash/src/sessionlog/, vendored into the companion
+home is SimRacingTelemetry/src/sessionlog/, vendored into the companion
 app by sync_shared.py — see the package docstring).
 
 Supports two CSV formats produced by the Pi:
@@ -617,7 +617,7 @@ def _is_typed_format(csv_text):
 
 def _parse_typed(csv_text, filename=""):
     (meta, grid, lap_rows, standings, event_rows, summary_raw,
-     debrief, focus, objectives, paths) = _parse_typed_rows(csv_text)
+     debrief, focus, objectives, paths, wpaths) = _parse_typed_rows(csv_text)
 
     car_name        = meta.get("car_name") or None
     car_class       = meta.get("car_class", "")
@@ -652,6 +652,9 @@ def _parse_typed(csv_text, filename=""):
         # Racing-line offset profile (metres per station) from the P row, when
         # the session recorded one (F1 hotlap/quali at a mapped track).
         lap["line_offsets"] = paths.get(lap["num"])
+        # Raw driven path (world (x, z) metres) from the W row — present for any
+        # mapped-game session, needs no track map, and survives a line re-record.
+        lap["world_path"] = wpaths.get(lap["num"])
 
     car_class_name = CAR_CLASS_NAMES.get(car_class, car_class)
 
@@ -1135,6 +1138,7 @@ def _parse_typed_rows(csv_text):
     focus     = None   # driver-selected focus id from the F row
     objectives = []    # tracked objectives (O rows) — see sessionlog.objectives
     paths     = {}   # lap_num -> [offset metres per station] from P rows
+    wpaths    = {}   # lap_num -> [(x, z) metres] driven path from W rows
     gh = hh = rh = eh = []
 
     reader = csv.reader(io.StringIO(csv_text.strip()))
@@ -1166,10 +1170,11 @@ def _parse_typed_rows(csv_text):
         elif t == "E":  events.append(dict(zip(eh, row[1:])))
         elif t == "Z":  summary[row[1]] = row[2]
         elif t == "P":  paths[_path_lap_num(row)] = _path_offsets(row)
+        elif t == "W":  wpaths[_path_lap_num(row)] = _world_path(row)
         # silently ignore unknown row types
 
     return (meta, grid, lap_rows, standings, events, summary, debrief,
-            focus, objectives, paths)
+            focus, objectives, paths, wpaths)
 
 
 def _path_lap_num(row):
@@ -1190,6 +1195,19 @@ def _path_offsets(row):
         except (TypeError, ValueError):
             continue
     return out
+
+
+def _world_path(row):
+    """A W row's stored decimetre coordinates (W,lap,x0,z0,x1,z1,…) converted to
+    ``(x, z)`` metre pairs — the raw driven path in world space. A trailing odd
+    cell (should never happen) is dropped."""
+    nums = []
+    for cell in row[2:]:
+        try:
+            nums.append(int(cell) / 10.0)
+        except (TypeError, ValueError):
+            continue
+    return [(nums[i], nums[i + 1]) for i in range(0, len(nums) - 1, 2)]
 
 
 # ---------------------------------------------------------------------------

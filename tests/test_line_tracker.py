@@ -105,6 +105,28 @@ def test_invalid_position_frames_skipped():
     assert tr.take(1) is not None
 
 
+def test_pit_lane_frames_skipped():
+    """An out-/in-lap drives through the pit lane, ~20 m off the racing line at
+    the same lap distance as the pit straight. Those frames must not enter the
+    buffer, or they alias with the on-track pit-straight samples and produce the
+    squiggle. The recorded profile must stay the clean on-track offset."""
+    tr = LineTracker(RACING, LENGTH)
+    _drive_lap(tr, RADIUS + 1.0)               # clean flying lap, ~+10 dm
+    # Now the car peels into the pit lane near S/F (far off the line) — several
+    # frames at the same low lap distances as the pit straight.
+    for i in range(20):
+        f = _frame(i / 720, RADIUS + 20.0)     # ~+200 dm off the line
+        f.in_pits = True
+        tr.update(f, [])
+    tr.update(_frame(0.0, RADIUS + 1.0, lap_number=2),
+              [LapCompleted(num=1, time=90.0, invalid=False, s1=0, s2=0, s3=0,
+                            rewinds=0)])
+    prof = tr.take(1)
+    assert prof is not None
+    # Every station stays near the clean on-track offset — no pit-lane spikes.
+    assert all(8 <= v <= 12 for v in prof)
+
+
 def test_inactive_tracker_is_noop():
     tr = LineTracker([], LENGTH)
     tr.update(_frame(0.1, RADIUS + 1.0), [])

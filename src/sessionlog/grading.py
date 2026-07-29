@@ -1,6 +1,6 @@
 """
 Shfonic Dash sessionlog — session grading (shared library; canonical
-home is ShfonicDash/src/sessionlog/, vendored into the companion
+home is SimRacingTelemetry/src/sessionlog/, vendored into the companion
 app by sync_shared.py — see the package docstring).
 
 Scores how well a session was EXECUTED relative to the driver's own

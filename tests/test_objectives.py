@@ -2,7 +2,7 @@
 Tests for sessionlog.objectives — tracked-objective serialization and
 evaluation, plus the O-row round-trip through the parser.
 
-Shared test: lives canonically in ShfonicDash/tests/ and is copied
+Shared test: lives canonically in SimRacingTelemetry/tests/ and is copied
 into the companion repo by sync_shared.py.
 """
 

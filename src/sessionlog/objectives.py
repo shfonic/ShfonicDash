@@ -1,6 +1,6 @@
 """
 Shfonic Dash sessionlog — tracked objectives (shared library; canonical
-home is ShfonicDash/src/sessionlog/, vendored into the companion app
+home is SimRacingTelemetry/src/sessionlog/, vendored into the companion app
 by sync_shared.py — see the package docstring).
 
 An *objective* is a data-backed thing the driver is working on for one

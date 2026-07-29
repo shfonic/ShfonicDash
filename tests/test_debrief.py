@@ -1,6 +1,6 @@
 """Shared tests for sessionlog.debrief — the post-session driver debrief.
 
-Run in both the ShfonicDash repo and (via sync_shared.py) the
+Run in both the SimRacingTelemetry repo and (via sync_shared.py) the
 companion app.
 """
 from sessionlog.debrief import (

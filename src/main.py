@@ -14,6 +14,125 @@ log = logging.getLogger("main")
 # Logs directory — one level above src/ (project root / logs/)
 _LOGS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "logs")
 _TRACKS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tracks")
+# Offline PWA build (build_pwa.py) + self-signed TLS cert (tools/gen_cert.py),
+# both at the project root. When both exist the log server also serves the
+# offline companion over HTTPS (iOS needs HTTPS for a service worker).
+_ROOT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+_PWA_DIR  = os.path.join(_ROOT_DIR, "pwa", "dist")
+# The Pi's HTTPS server presents the CA-signed server cert; the phone trusts the
+# CA (certs/ca.pem), downloaded once through the gated /setup wizard (never a
+# standing public endpoint). See tools/gen_cert.py.
+_TLS_CERT = os.path.join(_ROOT_DIR, "certs", "server.pem")
+_TLS_KEY  = os.path.join(_ROOT_DIR, "certs", "server.key")
+_CA_CERT  = os.path.join(_ROOT_DIR, "certs", "ca.pem")
+
+
+def _primary_ip() -> str:
+    import socket
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))       # no packet sent; picks the LAN iface
+        ip = s.getsockname()[0]
+        s.close()
+        return ip
+    except Exception:
+        return ""
+
+
+def _server_cert_status():
+    """(days_left, total_days) for the HTTPS server cert, or (None, None)."""
+    import datetime
+    import re
+    import subprocess
+    try:
+        out = subprocess.run(["openssl", "x509", "-in", _TLS_CERT, "-noout",
+                              "-dates"], capture_output=True, text=True, timeout=10)
+        fmt = "%b %d %H:%M:%S %Y %Z"
+        nb = datetime.datetime.strptime(
+            re.search(r"notBefore=(.+)", out.stdout).group(1).strip(), fmt)
+        na = datetime.datetime.strptime(
+            re.search(r"notAfter=(.+)", out.stdout).group(1).strip(), fmt)
+        return (na - datetime.datetime.utcnow()).days, (na - nb).days
+    except Exception:
+        return None, None
+
+
+def _ensure_server_cert():
+    """Auto-renew the short-lived HTTPS server cert when it is missing, within 30
+    days of expiry, OR issued for more than iOS's 398-day server-cert limit (an
+    old over-long cert from before this rule — iOS rejects it as "not valid").
+    The Pi holds the CA key, so it re-signs the leaf itself, REUSING the CA, so
+    trusted phones never need to re-install anything."""
+    from core import config_store
+    ca = os.path.join(_ROOT_DIR, "certs", "ca.pem")
+    if not os.path.isfile(ca):
+        return                                    # not set up yet
+    days_left, total = _server_cert_status()
+    ok = (days_left is not None and days_left > 30
+          and total is not None and total <= 398)
+    if ok:
+        return                                    # still valid + iOS-compliant
+    import subprocess
+    host = config_store.pwa_host(config_store.load())
+    args = [sys.executable, os.path.join(_ROOT_DIR, "tools", "gen_cert.py"),
+            "--host", host]
+    ip = _primary_ip()
+    if ip:
+        args += ["--ip", ip]
+    try:
+        subprocess.run(args, capture_output=True, timeout=60)
+    except Exception:
+        pass
+
+
+def _app_version() -> str:
+    ns = {}
+    try:
+        exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                               "version.py")).read(), ns)
+    except Exception:
+        return ""
+    return ns.get("__version__", "")
+
+
+def _ensure_pwa_built():
+    """Auto-rebuild the offline PWA when it's missing or stale (built at a
+    different app version), so `git pull` + restart is all that's needed — no
+    manual build_pwa.py. Skipped until Pyodide has been vendored once
+    (setup_offline.py / the in-app SET UP button)."""
+    import json
+    vendor = os.path.join(_ROOT_DIR, "pwa", "vendor", "pyodide", "pyodide.js")
+    if not os.path.isfile(vendor):
+        return                                    # not set up yet
+    bj = os.path.join(_PWA_DIR, "build.json")
+    built = None
+    if os.path.isfile(bj):
+        try:
+            built = json.load(open(bj)).get("version")
+        except Exception:
+            built = None
+    cur = _app_version()
+    if built and cur and built == cur:
+        return                                    # up to date
+    import subprocess
+    try:
+        subprocess.run([sys.executable, os.path.join(_ROOT_DIR, "build_pwa.py")],
+                       capture_output=True, timeout=300)
+    except Exception:
+        pass
+
+
+def _configure_pwa(server):
+    """Point a LogServer at the built PWA + TLS cert if both are present, so
+    start() also brings up the HTTPS offline-companion origin."""
+    _ensure_pwa_built()        # rebuild if stale, so a pull+restart is enough
+    _ensure_server_cert()      # keep the leaf cert fresh (CA reused; no re-trust)
+    if os.path.isdir(_PWA_DIR):
+        server.set_pwa_dir(_PWA_DIR)
+    if os.path.isfile(_TLS_CERT) and os.path.isfile(_TLS_KEY):
+        server.set_tls(_TLS_CERT, _TLS_KEY)
+    if os.path.isfile(_CA_CERT):
+        server.set_setup_cert(_CA_CERT)   # served only via the gated /setup wizard
 
 # Default mock preset used when --mock is set and a game is chosen from the menu
 _MOCK_PRESET_FOR_GAME = {
@@ -118,6 +237,7 @@ def _run_menu_loop(fps: int, flip_arg: bool | None,
     # configured" (the in-game App path also sets it, but that's too late here).
     log_server     = LogServer()
     log_server.set_tracks_dir(_TRACKS_DIR)
+    _configure_pwa(log_server)
     session_logger = SessionLogger(_LOGS_DIR)
 
     while True:
@@ -295,6 +415,7 @@ if __name__ == "__main__":
         _log_server.set_window(_window)
         _log_server.set_token(config_store.api_token(_cfg))
         _log_server.set_tracks_dir(_TRACKS_DIR)
+        _configure_pwa(_log_server)
         _session_logger = SessionLogger(_LOGS_DIR)
         cleanup_trash(_LOGS_DIR)
 

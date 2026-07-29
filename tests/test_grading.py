@@ -2,7 +2,7 @@
 Tests for sessionlog.grading — the session-grade / pace-rating scoring
 module.
 
-Shared test: lives canonically in ShfonicDash/tests/ and is copied
+Shared test: lives canonically in SimRacingTelemetry/tests/ and is copied
 into the companion repo by sync_shared.py.
 
 grade() is exercised with hand-built facts dicts (the records row

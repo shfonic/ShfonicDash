@@ -1,7 +1,7 @@
 """
 Tests for sessionlog.pace — pace facts + coaching notes.
 
-Shared test: lives canonically in ShfonicDash/tests/ and is copied
+Shared test: lives canonically in SimRacingTelemetry/tests/ and is copied
 into the companion repo by sync_shared.py.
 
 These functions previously lived untested inside the companion's

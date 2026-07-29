@@ -1,6 +1,6 @@
 """
 Shfonic Dash sessionlog — assist-usage coaching (shared library; canonical
-home is ShfonicDash/src/sessionlog/, vendored into the companion app
+home is SimRacingTelemetry/src/sessionlog/, vendored into the companion app
 by sync_shared.py — see the package docstring).
 
 F1 sessions log the highest level each assist reached on every lap (the

@@ -1,6 +1,6 @@
 """
 Shfonic Dash sessionlog — session focus (shared library; canonical home is
-ShfonicDash/src/sessionlog/, vendored into the companion app by
+SimRacingTelemetry/src/sessionlog/, vendored into the companion app by
 sync_shared.py — see the package docstring).
 
 A "focus" is one thing the driver commits to before a stint (picked on the

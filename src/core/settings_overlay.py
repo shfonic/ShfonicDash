@@ -53,15 +53,18 @@ _WEB_OPTIONS      = [("off", "OFF"), ("menu", "MENU"), ("always", "ALWAYS")]
 _WEB_GAP          = 10
 _WEB_BTN_W        = (_PW - _WEB_GAP * (len(_WEB_OPTIONS) - 1)) // len(_WEB_OPTIONS)
 _WIN_BTN_H        = 48
-_Y_COMP_WEB_LBL   = 60
-_Y_COMP_WEB_BTNS  = 76                                    # off/menu/always → 104
-_Y_COMP_URL       = 114                                   # URL + QR hint + pairing code
-_Y_COMP_SEP       = 146
-_Y_COMP_SYNC_LBL  = 158                                   # PYTHONISTA SYNC label
-_Y_COMP_SHOW_ROW  = 172                                   # Show SYNC button toggle → 212
-_Y_COMP_SHARE_ROW = 212                                   # Share logs over Wi-Fi → 252
-_Y_COMP_WIN_LBL   = 258                                   # SHARE SESSIONS FROM THE LAST
-_Y_COMP_WIN_BTNS  = 274                                   # window buttons → 322
+_SETUP_BTN_H      = 40
+_Y_COMP_WEB_LBL   = 44
+_Y_COMP_WEB_BTNS  = 60                                    # off/menu/always → 88
+_Y_COMP_URL       = 98                                    # URL + QR hint + pairing code
+_Y_COMP_SETUP_LBL = 124                                   # OFFLINE PHONE APP label
+_Y_COMP_SETUP_BTN = 140                                   # SET UP / REBUILD button → 180
+_Y_COMP_SEP       = 190
+_Y_COMP_SYNC_LBL  = 200                                   # PYTHONISTA SYNC label
+_Y_COMP_SHOW_ROW  = 214                                   # Show SYNC button toggle → 254
+_Y_COMP_SHARE_ROW = 254                                   # Share logs over Wi-Fi → 294
+_Y_COMP_WIN_LBL   = 300                                   # SHARE SESSIONS FROM THE LAST
+_Y_COMP_WIN_BTNS  = 316                                   # window buttons → 364
 
 # ── GAMES tab y-offsets ───────────────────────────────────────────────────────
 _Y_GAMES_LBL  = 60
@@ -113,6 +116,7 @@ class SettingsOverlay:
             share_window_days: int = 7,
             on_window_change=None,
             on_rebuild_index=None,
+            on_setup_offline=None,
             show_session_summary: bool = True,
             debrief_enabled: bool = True,
             screensaver_enabled: bool = True,
@@ -120,6 +124,8 @@ class SettingsOverlay:
             show_sync_button: bool = False,
             web_app_mode: str = "menu",
             on_web_mode_change=None,
+            start_setup=None,
+            end_setup=None,
             pairing_code: str = "",
             games: list | None = None,
             enabled_games: dict | None = None,
@@ -168,6 +174,8 @@ class SettingsOverlay:
                                            or show_data_tabs) else "display")
         rebuild_state     = "idle"    # idle → done
         rebuilt_count     = 0
+        setup_state       = "idle"    # idle → working → done → error
+        setup_msg         = ""
         frozen            = screen.copy()
         clock             = pygame.time.Clock()
         hovered           = None
@@ -238,9 +246,23 @@ class SettingsOverlay:
                         if get_server_url:
                             current_url = get_server_url()
                     elif hit == "show_qr":
-                        if current_url and self._pairing_code:
-                            self._show_qr_modal(screen, current_url,
-                                                self._pairing_code, pending_flip)
+                        if self._pairing_code:
+                            from core import config_store as _cs
+                            if start_setup and end_setup:
+                                token = start_setup()
+                                qurl = _cs.setup_url(_cs.load(), token)
+                                try:
+                                    self._show_qr_modal(screen, qurl,
+                                                        self._pairing_code, pending_flip)
+                                finally:
+                                    end_setup()
+                            else:
+                                # No server handle (unexpected) — fall back to the
+                                # app URL so the QR still shows something usable.
+                                qurl = _cs.pwa_url(_cs.load(), self._pairing_code)
+                                self._show_qr_modal(screen, qurl,
+                                                    self._pairing_code, pending_flip,
+                                                    "SCAN TO OPEN THE COMPANION")
                     elif hit == "cvd":
                         pending_accent = "colourblind" if pending_accent != "colourblind" else "standard"
                         apply_accent_mode(pending_accent)
@@ -248,6 +270,17 @@ class SettingsOverlay:
                         if rebuild_state == "idle" and on_rebuild_index:
                             rebuilt_count = on_rebuild_index()
                             rebuild_state = "done"
+                    elif hit == "setup_offline":
+                        if setup_state != "working" and on_setup_offline:
+                            # Show a "working" frame first — the call blocks
+                            # (first run downloads the Pyodide engine).
+                            setup_state = "working"
+                            self._setup_working_frame(screen, frozen, pending_flip)
+                            try:
+                                setup_msg = on_setup_offline() or ""
+                            except Exception as e:                     # never crash settings
+                                setup_msg = str(e)[:60]
+                            setup_state = "error" if setup_msg else "done"
                     elif hit == "share_logs":
                         pending_share = not pending_share
                         if on_share_logs_toggle:
@@ -265,7 +298,8 @@ class SettingsOverlay:
                        pending_units, active_tab, hovered, rects,
                        show_data_tabs, pending_share, current_url, pending_window,
                        rebuild_state, rebuilt_count, pending_summary, pending_games, pending_debrief,
-                       pending_saver, pending_record, pending_web_mode, pending_show_sync)
+                       pending_saver, pending_record, pending_web_mode, pending_show_sync,
+                       setup_state, setup_msg)
             pygame.display.flip()
             clock.tick(30)
 
@@ -351,6 +385,8 @@ class SettingsOverlay:
                                                    _WEB_BTN_W, _WEB_BTN_H)
             # The server URL line doubles as the "show pairing QR" affordance.
             rects["show_qr"] = pygame.Rect(px, _CY + _Y_COMP_URL - 2, _PW, 24)
+            rects["setup_offline"] = pygame.Rect(px, _CY + _Y_COMP_SETUP_BTN,
+                                                 _PW, _SETUP_BTN_H)
             rects["show_sync"] = pygame.Rect(
                 px + _PW - _FTGL_W,
                 _CY + _Y_COMP_SHOW_ROW + (_TGL_ROW_H - _FTGL_H) // 2,
@@ -392,7 +428,8 @@ class SettingsOverlay:
               show_summary: bool = True, enabled_games: dict | None = None,
               debrief_on: bool = True, screensaver_on: bool = True,
               record_on: bool = False, web_mode: str = "menu",
-              show_sync: bool = False):
+              show_sync: bool = False, setup_state: str = "idle",
+              setup_msg: str = ""):
         from dashboard.widgets import design_system as DS
 
         screen.blit(frozen, (0, 0))
@@ -516,6 +553,12 @@ class SettingsOverlay:
                 screen.blit(code_s, code_s.get_rect(
                     topright=(px + _PW, _CY + _Y_COMP_URL)))
 
+            # ── Offline phone app (Pyodide PWA served over HTTPS) ──
+            ol = self._font_label.render("OFFLINE PHONE APP", True, DS.TEXT3)
+            screen.blit(ol, (px, _CY + _Y_COMP_SETUP_LBL))
+            self._draw_setup_btn(screen, rects["setup_offline"], setup_state,
+                                 setup_msg, hovered == "setup_offline")
+
             pygame.draw.line(screen, DS.BORDER,
                              (px, _CY + _Y_COMP_SEP), (px + _PW, _CY + _Y_COMP_SEP))
 
@@ -589,6 +632,42 @@ class SettingsOverlay:
         s = self._font_btn.render(label, True, color)
         screen.blit(s, s.get_rect(center=rect.center))
 
+    def _draw_setup_btn(self, screen, rect, state: str, msg: str, hovered: bool):
+        """Build/rebuild the offline phone app (runs setup_offline.py)."""
+        from dashboard.widgets import design_system as DS
+        pygame.draw.rect(screen, DS.PANEL2, rect, border_radius=6)
+        if state == "working":
+            border, label, color = DS.CYAN, "WORKING…", DS.on_panel(DS.CYAN)
+        elif state == "done":
+            border, label, color = DS.GREEN, "DONE — TAP THE QR ABOVE", DS.GREEN
+        elif state == "error":
+            border = DS.RED
+            label = (msg or "SETUP FAILED").upper()[:44]
+            color = DS.RED
+        else:
+            border = DS.CYAN if hovered else DS.BORDER
+            label = "SET UP / REBUILD OFFLINE APP"
+            color = DS.on_panel(DS.CYAN) if hovered else DS.TEXT3
+        pygame.draw.rect(screen, border, rect, width=1, border_radius=6)
+        s = self._font_btn.render(label, True, color)
+        screen.blit(s, s.get_rect(center=rect.center))
+
+    def _setup_working_frame(self, screen, frozen, flip):
+        """One 'please wait' frame drawn before the (blocking) setup call, so the
+        UI doesn't look frozen while the build/download runs."""
+        from dashboard.widgets import design_system as DS
+        screen.blit(frozen, (0, 0))
+        scrim = pygame.Surface((800, 480), pygame.SRCALPHA)
+        scrim.fill((0, 0, 0, 210))
+        screen.blit(scrim, (0, 0))
+        a = self._font_label.render("SETTING UP OFFLINE APP…", True, DS.on_panel(DS.CYAN))
+        b = self._font_url.render("First run downloads the engine — this can take a minute.",
+                                  True, DS.TEXT3)
+        screen.blit(a, a.get_rect(center=(400, 232)))
+        screen.blit(b, b.get_rect(center=(400, 258)))
+        flip_surface(screen, flip)
+        pygame.display.flip()
+
     def _draw_window_btn(self, screen, rect, label: str, is_active: bool, hovered: bool):
         from dashboard.widgets import design_system as DS
         r = 8
@@ -621,12 +700,20 @@ class SettingsOverlay:
         s = self._font_label.render(label, True, DS.TEXT if is_active else DS.TEXT3)
         screen.blit(s, s.get_rect(center=rect.center))
 
-    def _show_qr_modal(self, screen, server_url: str, code: str, flip: bool):
-        """Full-screen scannable QR for the web-companion pairing URL. Blocks
-        until any tap / ESC, then returns to the settings overlay."""
+    def _show_qr_modal(self, screen, server_url: str, code: str, flip: bool,
+                       caption: str = "SCAN TO SET UP THIS DEVICE"):
+        """Full-screen scannable QR for `server_url`. Blocks until any tap / ESC,
+        then returns to the settings overlay.
+
+        Normally points at the device-pairing setup wizard (http://<host>:8765/
+        setup?token=…) — walking a new phone through trusting the cert, opening
+        the app and adding it to the Home Screen. The token gates the wizard + the
+        cert download and is live only while this QR is shown, so the caller opens
+        a setup session before and closes it after."""
         from core import qr_render
         from dashboard.widgets import design_system as DS
-        url = f"http://{server_url}/app?key={code}"
+        url = server_url
+        host_label = url.split("://", 1)[-1].split("?", 1)[0]  # host:8765/setup
         try:
             module_px = min(7, max(3, qr_render.fit_module_px(url, 320)))
             qr_surf = qr_render.to_surface(url, module_px=module_px,
@@ -652,10 +739,9 @@ class SettingsOverlay:
                               qr_rect.width + 28, qr_rect.height + 28)
             pygame.draw.rect(screen, (245, 245, 245), pad, border_radius=12)
             screen.blit(qr_surf, qr_rect)
-            cap = self._font_label.render("SCAN TO OPEN THE WEB COMPANION",
-                                          True, DS.TEXT2)
+            cap = self._font_label.render(caption, True, DS.TEXT2)
             screen.blit(cap, cap.get_rect(center=(400, qr_rect.bottom + 34)))
-            sub = self._font_url.render(f"{server_url}/app   ·   TAP TO CLOSE",
+            sub = self._font_url.render(f"{host_label}   ·   TAP TO CLOSE",
                                         True, DS.TEXT3)
             screen.blit(sub, sub.get_rect(center=(400, qr_rect.bottom + 56)))
             flip_surface(screen, flip)

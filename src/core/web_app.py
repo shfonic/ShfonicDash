@@ -34,6 +34,8 @@ import html
 import logging
 import os
 
+from core.web_fonts import FONT_FACE_CSS
+
 log = logging.getLogger("web_app")
 
 COOKIE_NAME = "shfonic_web"
@@ -121,8 +123,10 @@ def _flag_class(flag: str) -> str:
 # Palette lifted verbatim from the companion theme.py DARK/LIGHT palettes so
 # the web app reads as the same product.
 
-APP_CSS = """
-@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@300;400;500;600&display=swap');
+# IBM Plex Mono is base64-embedded (core.web_fonts) rather than pulled from
+# Google Fonts — a hard external fetch would break the offline PWA. The faces
+# are prepended so the served CSS is fully self-contained.
+APP_CSS = FONT_FACE_CSS + """
 /* shfonic design system — mono-first, flat, border-led, oklch palette.
    Dark is default; light via [data-theme=light] or the system in auto. */
 :root{
@@ -138,7 +142,7 @@ APP_CSS = """
   --orange:oklch(0.76 0.14 55);
   --mono:'IBM Plex Mono',ui-monospace,'SF Mono',SFMono-Regular,Menlo,Consolas,monospace;
   --sans:'IBM Plex Mono',ui-monospace,SFMono-Regular,Menlo,monospace;
-  --rad-sm:3px; --rad:4px; --rad-lg:8px;
+  --rad-sm:8px; --rad:12px; --rad-lg:16px;
 }
 :root[data-theme=light],
 :root[data-theme=auto]{color-scheme:light dark}
@@ -182,7 +186,15 @@ header.top{position:sticky;top:0;z-index:5;background:var(--bg);
   border-bottom:1px solid var(--border);padding:12px 0}
 header.top .wrap{display:flex;align-items:center;gap:12px}
 .brand{flex:0 0 auto;display:flex;align-items:center}
-.brand .logo{height:20px;max-height:20px;width:auto;max-width:140px;display:block}
+.brand .logo{height:36px;max-height:36px;width:auto;max-width:220px;display:block}
+/* Theme-aware wordmark: light lockup on light backgrounds, dark on dark. */
+.brand .logo-light{display:none}
+:root[data-theme=light] .brand .logo-dark{display:none}
+:root[data-theme=light] .brand .logo-light{display:block}
+@media (prefers-color-scheme:light){
+  :root:not([data-theme=dark]):not([data-theme=light]) .brand .logo-dark{display:none}
+  :root:not([data-theme=dark]):not([data-theme=light]) .brand .logo-light{display:block}
+}
 nav.tabs{margin-left:auto;display:flex;gap:14px;flex:0 0 auto}
 nav.tabs a{font-size:11px;letter-spacing:.14em;text-transform:uppercase;
   color:var(--text3);padding:4px 0}
@@ -190,7 +202,7 @@ nav.tabs a.on{color:var(--amber)}
 main{padding-top:16px}
 h1.page{font-size:11px;letter-spacing:.18em;text-transform:uppercase;
   color:var(--text3);margin:2px 0 12px}
-.card{background:var(--panel);border:1px solid var(--border);border-radius:var(--rad-lg);
+.card{background:var(--panel);border:1px solid var(--border-soft);border-radius:var(--rad-lg);
   padding:16px;margin-bottom:12px}
 .sublabel{font-size:10px;color:var(--text3);margin:-4px 0 8px}
 .label{font-size:10px;letter-spacing:.16em;text-transform:uppercase;
@@ -220,7 +232,7 @@ h1.page{font-size:11px;letter-spacing:.18em;text-transform:uppercase;
 .pill{font-size:11px;color:var(--text2);background:transparent;
   border:1px solid var(--border);padding:3px 9px;border-radius:var(--rad-sm)}
 .tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.tile{background:var(--panel);border:1px solid var(--border);border-radius:var(--rad);padding:13px}
+.tile{background:var(--panel2);border:1px solid var(--border-soft);border-radius:var(--rad);padding:15px}
 .tile .cap{font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--text3)}
 .tile .big{font-size:19px;font-weight:600;margin:5px 0 2px}
 .tile .sub{font-size:12px;color:var(--text4)}
@@ -318,22 +330,22 @@ table.laps tr.inv td:first-child{box-shadow:inset 3px 0 0 var(--red)}
 footer.foot{color:var(--text4);font-size:11px;text-align:center;margin-top:22px;letter-spacing:.05em}
 .viewlink{display:inline-block;margin-top:6px;font-size:12px;color:var(--amber)}
 /* driver hub home */
-.driver{display:flex;align-items:flex-start;gap:16px}
-.driver .av{flex:0 0 auto;width:72px;height:72px}
+.driver{display:flex;align-items:flex-start;gap:13px}
+.driver .av{flex:0 0 auto;width:54px;height:54px}
 .driver .who{flex:1;min-width:0}
-.driver .who .nm{font-size:22px;font-weight:600;line-height:1.15}
-.driver .who .id{color:var(--text3);font-size:13px;margin-top:2px}
+.driver .who .nm{font-size:17px;font-weight:600;line-height:1.15}
+.driver .who .id{color:var(--text3);font-size:11px;margin-top:2px}
 .driver .ov{text-align:right;flex:0 0 auto}
-.driver .ov .lg{font-weight:600;font-size:44px;line-height:1}
-.driver .ov .cap{font-size:10px;letter-spacing:.14em;color:var(--text3)}
-.driver .ov .tr{font-size:13px;font-weight:600}
+.driver .ov .lg{font-weight:600;font-size:34px;line-height:1}
+.driver .ov .cap{font-size:9px;letter-spacing:.14em;color:var(--text3)}
+.driver .ov .tr{font-size:11px;font-weight:600}
 .driver .ov .tr.up{color:var(--green)} .driver .ov .tr.down{color:var(--red)}
 .statgrid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-top:14px}
 .statgrid2{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
-.stat2{background:var(--panel);border:1px solid var(--border);border-radius:var(--rad);padding:13px;position:relative}
+.stat2{background:var(--panel);border:1px solid var(--border-soft);border-radius:var(--rad);padding:12px;position:relative}
 .stat2.tap{border-color:var(--amber)}
-.stat2 .cap{font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--text3)}
-.stat2 .v{font-size:21px;font-weight:600;margin-top:6px}
+.stat2 .cap{font-size:9px;letter-spacing:.12em;text-transform:uppercase;color:var(--text3)}
+.stat2 .v{font-size:16px;font-weight:600;margin-top:5px}
 .stat2 .v.mono{font-weight:600}
 .stat2 .chev{position:absolute;top:11px;right:12px;color:var(--amber)}
 .profile{margin-bottom:12px}
@@ -370,7 +382,7 @@ footer.foot{color:var(--text4);font-size:11px;text-align:center;margin-top:22px;
   color:var(--text3);background:transparent;border:1px solid var(--border);
   padding:11px 6px;border-radius:var(--rad);cursor:pointer;user-select:none}
 .opt.on{color:var(--amber);border-color:var(--amber)}
-.gear{font-size:16px;line-height:1;padding:2px 0}
+.gear{font-size:32px;line-height:1;padding:2px 0}
 /* trophies */
 .badges{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
 .badge2{display:block;background:var(--panel);border:1px solid var(--border);border-radius:var(--rad);
@@ -451,6 +463,87 @@ footer.foot{color:var(--text4);font-size:11px;text-align:center;margin-top:22px;
 .trow .tn{font-weight:600;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .trow .tmeta{color:var(--text3);font-size:11px;margin-top:2px;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* ── driver home (dh-*) — hero-led, border-light, panel-fill hierarchy ─────── */
+.dh-sec{margin-top:26px}
+.dh-label{font-size:10px;letter-spacing:.16em;text-transform:uppercase;
+  color:var(--text3);font-weight:600;margin:0 0 10px 2px}
+/* hero */
+.dh-hero{margin-top:4px;background:var(--panel);border-radius:var(--rad-lg);
+  padding:18px 20px 18px;overflow:hidden}
+.dh-top{display:block;text-align:center;color:inherit}
+.dh-who{display:flex;flex-direction:column;align-items:center;gap:9px}
+.dh-who .av{margin:0 auto}
+.dh-nm{font-size:23px;font-weight:700;letter-spacing:.01em;line-height:1.1}
+.dh-sub{font-size:12px;color:var(--text2);letter-spacing:.02em}
+.dh-grade{margin:16px 0 2px;font-size:76px;font-weight:700;line-height:.9;
+  letter-spacing:-.02em}
+.dh-gcap{font-size:10px;letter-spacing:.16em;text-transform:uppercase;color:var(--text3)}
+.dh-trend{margin-top:8px;font-size:12.5px;font-weight:600;letter-spacing:.02em}
+.dh-trend.up{color:var(--green)} .dh-trend.down{color:var(--red)}
+.dh-trend .sm{color:var(--text3);font-weight:400;margin-left:6px}
+.dh-bar{height:5px;border-radius:3px;background:var(--panel2);margin:15px auto 0;
+  max-width:230px;overflow:hidden}
+.dh-bar > i{display:block;height:100%;border-radius:3px;background:var(--amber)}
+.dh-career{margin-top:16px;padding-top:14px;border-top:1px solid var(--border-soft);
+  display:flex;justify-content:center;font-size:12px}
+.dh-c{flex:1;display:flex;flex-direction:column;gap:2px;color:inherit;
+  padding:2px 4px;border-radius:8px;text-align:center}
+.dh-c + .dh-c{border-left:1px solid var(--border-soft)}
+a.dh-c:active{background:var(--panel2)}
+.dh-c b{font-size:17px;font-weight:700;letter-spacing:-.01em}
+.dh-c b.amb{color:var(--amber)}
+.dh-c span{font-size:9.5px;letter-spacing:.13em;text-transform:uppercase;color:var(--text3)}
+.dh-c .go{color:var(--amber);font-weight:700;font-style:normal}
+/* today's insight — flush panel, amber eyebrow (rotates each home visit) */
+.dh-insight{background:var(--panel);border-radius:var(--rad);padding:15px 16px}
+.dh-icap{font-size:10px;letter-spacing:.16em;text-transform:uppercase;
+  color:var(--amber);font-weight:700;margin-bottom:7px}
+.dh-itext{font-size:14px;line-height:1.55;color:var(--text)}
+/* latest-session card with circuit outline */
+.dh-latest{position:relative;display:flex;align-items:flex-end;min-height:140px;
+  background:var(--panel);border-radius:var(--rad);padding:16px 16px 15px;
+  overflow:hidden;color:inherit}
+/* Bleeds off the card's right edge (clipped by .dh-latest overflow:hidden) so it
+   reads as part of the card, not a floating overlay. */
+.dh-circ{position:absolute;top:6px;bottom:6px;right:-14px;width:52%;
+  pointer-events:none;color:var(--text)}
+.dh-circ svg{width:100%;height:100%;display:block;opacity:.17}
+.dh-circ polyline{fill:none;stroke:currentColor;stroke-linejoin:round;stroke-linecap:round}
+.dh-lbody{position:relative;z-index:1}
+.dh-lg{display:inline-block;font-size:10px;font-weight:700;letter-spacing:.08em;
+  border:1px solid currentColor;border-radius:4px;padding:1px 6px;margin-bottom:8px}
+.dh-lt{font-size:20px;font-weight:700;line-height:1.05}
+.dh-lm{margin-top:4px;font-size:12px;color:var(--text2)}
+.dh-latest .chev{position:absolute;right:14px;bottom:13px;color:var(--text3);
+  font-size:20px;line-height:1}
+/* performance key/value rows */
+.dh-perf{background:var(--panel);border-radius:var(--rad);padding:4px 16px}
+.dh-kv{display:flex;align-items:center;gap:12px;padding:12px 0}
+.dh-kv + .dh-kv{border-top:1px solid var(--border-soft)}
+.dh-kv .k{font-size:12.5px;color:var(--text2);flex:0 0 auto;width:118px}
+.dh-kv .fill{flex:1;display:flex;align-items:center;gap:10px;justify-content:flex-end}
+.dh-kv .v{font-size:14px;font-weight:600;letter-spacing:.01em}
+.dh-kv .rate{font-size:10px;letter-spacing:.1em;text-transform:uppercase;font-weight:600}
+.dh-kv .rate.good{color:var(--green)} .dh-kv .rate.mid{color:var(--amber)}
+.dh-kv .rate.dim{color:var(--text3)}
+.dh-kv .mini{width:74px;height:5px;border-radius:3px;background:var(--panel2);
+  overflow:hidden;flex:0 0 auto}
+.dh-kv .mini > i{display:block;height:100%;border-radius:3px;background:var(--green)}
+/* recent-activity feed */
+.dh-feed{background:var(--panel);border-radius:var(--rad);padding:2px 16px}
+.dh-act{display:flex;gap:13px;align-items:flex-start;padding:13px 0;color:inherit}
+.dh-act + .dh-act{border-top:1px solid var(--border-soft)}
+.dh-act .ic{font-size:17px;line-height:1.3;flex:0 0 auto}
+.dh-act .h{font-size:13px;font-weight:600}
+.dh-act .d{font-size:11.5px;color:var(--text2);margin-top:2px}
+/* tile buttons */
+.dh-tiles{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:26px}
+.dh-tile{background:var(--panel);border:1px solid var(--amber);border-radius:var(--rad);
+  padding:15px 15px 14px;display:flex;flex-direction:column;gap:3px;color:inherit}
+.dh-tile .ti{font-size:15px;font-weight:700;color:var(--amber);letter-spacing:.02em;
+  display:flex;align-items:center;gap:8px}
+.dh-tile .ts{font-size:11px;color:var(--text2)}
 """
 
 
@@ -515,15 +608,140 @@ APP_MANIFEST = (
     '}\n')
 
 
+_SETUP_LOGO = None
+
+
+def _setup_logo_html() -> str:
+    """The cropped header wordmark, base64-embedded (both themes) so the setup
+    wizard is fully self-contained over plain HTTP. Empty on any read error — the
+    wizard falls back to the text lockup."""
+    global _SETUP_LOGO
+    if _SETUP_LOGO is None:
+        import base64
+        imgdir = os.path.join(os.path.dirname(__file__), "..", "dashboard", "images")
+
+        def _uri(name):
+            with open(os.path.join(imgdir, name), "rb") as f:
+                return "data:image/png;base64," + base64.b64encode(f.read()).decode()
+        try:
+            _SETUP_LOGO = (
+                f'<img class="lg lg-d" src="{_uri("logo-dark-header.png")}" '
+                f'alt="Shfonic Dash">'
+                f'<img class="lg lg-l" src="{_uri("logo-light-header.png")}" '
+                f'alt="Shfonic Dash">')
+        except OSError:
+            _SETUP_LOGO = ""
+    return _SETUP_LOGO
+
+
+def render_setup_wizard(app_url: str, cert_url: str) -> str:
+    """The device-pairing setup wizard — served over plain HTTP by the gated
+    /setup endpoint (the phone can't reach the Pi's HTTPS origin until it trusts
+    the cert). Fully self-contained (no external CSS/fonts/images), so it renders
+    before anything else is trusted or cached. iOS-first, with an Android note."""
+    host = app_url.split("://", 1)[-1].split("/", 1)[0]   # <host>:8766
+    return (
+        "<!doctype html><html lang=en><head><meta charset=utf-8>"
+        "<meta name=viewport content='width=device-width,initial-scale=1,"
+        "viewport-fit=cover'>"
+        "<meta name=color-scheme content='dark light'>"
+        "<title>Set up Shfonic Dash</title>"
+        "<style>"
+        ":root{--bg:#12151b;--panel:#1a1f28;--panel2:#222836;--line:#2b3342;"
+        "--text:#e7edf5;--text2:#aab4c4;--text3:#7b8698;--amber:#ffb300;"
+        "--amber-ink:#141414;--ok:#57c98a;"
+        "--mono:ui-monospace,'SF Mono',SFMono-Regular,Menlo,Consolas,monospace}"
+        "@media (prefers-color-scheme:light){:root{--bg:#f4f6f9;--panel:#fff;"
+        "--panel2:#eceff4;--line:#dce1e8;--text:#171c23;--text2:#48525f;"
+        "--text3:#6c7684;--amber:#b07800;--amber-ink:#fff;--ok:#2f9e57}}"
+        "*{box-sizing:border-box}html,body{margin:0}"
+        "body{background:var(--bg);color:var(--text);font-family:var(--mono);"
+        "font-size:14px;line-height:1.55;-webkit-text-size-adjust:100%;"
+        "padding:0 0 48px}"
+        ".wrap{max-width:520px;margin:0 auto;padding:0 18px}"
+        ".hd{padding:26px 0 8px;text-align:center}"
+        ".hd .lk{display:inline-flex;align-items:center;gap:8px;font-weight:700;"
+        "letter-spacing:.04em;font-size:15px}"
+        ".hd .tri{width:0;height:0;border-left:7px solid transparent;"
+        "border-right:7px solid transparent;border-top:11px solid var(--amber)}"
+        ".hd .lg{height:34px;width:auto;max-width:80%;display:block;margin:0 auto}"
+        ".hd .lg-l{display:none}"
+        "@media (prefers-color-scheme:light){.hd .lg-d{display:none}"
+        ".hd .lg-l{display:block}}"
+        ".hd h1{font-size:19px;font-weight:700;margin:16px 0 6px;letter-spacing:.01em}"
+        ".hd p{color:var(--text2);font-size:13px;margin:0}"
+        ".step{background:var(--panel);border:1px solid var(--line);"
+        "border-radius:14px;padding:16px 16px 17px;margin-top:14px;position:relative}"
+        ".step .n{position:absolute;top:-11px;left:16px;width:24px;height:24px;"
+        "border-radius:50%;background:var(--amber);color:var(--amber-ink);"
+        "font-weight:700;font-size:13px;display:grid;place-items:center}"
+        ".step h2{font-size:15px;margin:4px 0 8px;font-weight:700}"
+        ".step p{color:var(--text2);font-size:13px;margin:0 0 10px}"
+        ".step ol{margin:8px 0 0;padding-left:20px;color:var(--text2);font-size:13px}"
+        ".step ol li{margin:4px 0}"
+        ".step ol b,.step p b{color:var(--text);font-weight:600}"
+        "a.btn{display:block;text-align:center;background:var(--amber);"
+        "color:var(--amber-ink);font-weight:700;letter-spacing:.03em;"
+        "padding:14px;border-radius:10px;font-size:14px;text-decoration:none}"
+        "a.btn.ghost{background:transparent;color:var(--amber);"
+        "border:1px solid var(--amber)}"
+        ".note{color:var(--text3);font-size:11.5px;margin-top:10px;line-height:1.5}"
+        ".host{color:var(--text3);font-size:11px;word-break:break-all}"
+        ".foot{text-align:center;color:var(--text3);font-size:11px;margin-top:22px;"
+        "letter-spacing:.04em}"
+        "</style></head><body><div class=wrap>"
+        "<div class=hd>"
+        + (_setup_logo_html()
+           or "<div class=lk><span class=tri></span>SHFONIC DASH</div>")
+        + "<h1>Set up your companion</h1>"
+        "<p>A few one-time steps to run Shfonic Dash offline on this phone.</p></div>"
+
+        "<div class=step><div class=n>1</div>"
+        "<h2>Install the certificate</h2>"
+        "<p>This lets your phone trust the secure connection to your Shfonic Dash "
+        "— it's that device's own certificate, not a public one.</p>"
+        f"<a class=btn href='{_esc(cert_url)}'>Download certificate</a>"
+        "<ol>"
+        "<li>Tap <b>Allow</b> when asked to download a configuration profile.</li>"
+        "<li>Open <b>Settings</b> — a <b>Profile Downloaded</b> row appears near "
+        "the top. Tap it, then <b>Install</b> (top right) and confirm.</li>"
+        "<li>Go to <b>Settings ▸ General ▸ About ▸ Certificate Trust Settings</b> "
+        "and turn <b>on</b> the switch for <b>Shfonic Dash</b>.</li>"
+        "</ol>"
+        "<div class=note>Android: save the file, then <b>Settings ▸ Security ▸ "
+        "Encryption &amp; credentials ▸ Install a certificate ▸ CA certificate</b>.</div>"
+        "</div>"
+
+        "<div class=step><div class=n>2</div>"
+        "<h2>Open the app</h2>"
+        "<p>With the certificate trusted, open Shfonic Dash securely:</p>"
+        f"<a class=btn ghost href='{_esc(app_url)}'>Open Shfonic Dash</a>"
+        f"<div class=note>Loads from <span class=host>{_esc(host)}</span>. If it "
+        "says the connection isn't private, finish step 1's trust switch first.</div>"
+        "</div>"
+
+        "<div class=step><div class=n>3</div>"
+        "<h2>Add to your Home Screen</h2>"
+        "<p>So it launches like an app and works offline, even when your Shfonic "
+        "Dash is switched off:</p>"
+        "<ol>"
+        "<li>In the app, tap the <b>Share</b> icon.</li>"
+        "<li>Choose <b>Add to Home Screen</b>, then <b>Add</b>.</li>"
+        "<li>Launch it from the new icon — it pairs automatically.</li>"
+        "</ol></div>"
+
+        "<div class=foot>This page is only live while the pairing QR is on screen. "
+        "Powered by Shfonic Dash.</div>"
+        "</div></body></html>")
+
+
 def render_shell(title: str, body: str, active: str = "") -> str:
-    def _tab(href, key, label):
-        on = " on" if key == active else ""
-        return f'<a class="tab{on}" href="{href}">{label}</a>'
-    nav = (_tab("/app", "home", "Profile")
-           + _tab("/app/sessions", "sessions", "Sessions")
-           + _tab("/app/tracks", "tracks", "Tracks")
-           + f'<a class="tab gear{" on" if active == "settings" else ""}" '
-             f'href="/app/settings" title="Settings">&#9881;</a>')
+    # Navigation lives on the pages themselves now (the driver hub's career strip
+    # + tiles, and each page's own links), matching the installed app's centred
+    # logo + gear header — so the shell carries just the settings gear, no tab bar.
+    nav = (f'<a class="tab gear{" on" if active == "settings" else ""}" '
+           f'href="/app/settings" title="Settings" style="margin-left:auto">'
+           f'&#9881;</a>')
     return (
         "<!doctype html><html lang=en><head><meta charset=utf-8>"
         "<meta name=viewport content='width=device-width,initial-scale=1,"
@@ -546,11 +764,12 @@ def render_shell(title: str, body: str, active: str = "") -> str:
         f"<link rel=stylesheet href=/app/app.css?v={_css_version()}></head><body>"
         "<header class=top><div class=wrap>"
         "<a class=brand href=/app aria-label='Shfonic Dash'>"
-        "<img id=logo class=logo height=22 src='/app/img/logo-dark.png' alt='Shfonic Dash'>"
+        "<img class='logo logo-dark' height=36 src='/app/img/logo-dark-header.png' alt='Shfonic Dash'>"
+        "<img class='logo logo-light' height=36 src='/app/img/logo-light-header.png' alt='Shfonic Dash'>"
         "</a>"
         f"<nav class=tabs>{nav}</nav></div></header>"
         f"<main><div class=wrap>{body}</div></main>"
-        "<footer class=foot>Served from your Raspberry Pi over the local network</footer>"
+        "<footer class=foot>Powered by Shfonic Dash</footer>"
         '<button id=newses onclick="location.reload()">New session available · Refresh</button>'
         + _POLL_JS + "</body></html>")
 
@@ -582,7 +801,7 @@ def render_status(logs_dir: str) -> str:
 # ── engine loading + per-row grading ────────────────────────────────────────
 
 def _load_rows(logs_dir: str) -> list:
-    from core.profile_browser import load_rows
+    from core.profile_data import load_rows
     return load_rows(logs_dir)
 
 
@@ -660,7 +879,7 @@ def _avatar_html(profile, px=76) -> str:
 
 def render_home(logs_dir: str) -> str:
     from core import config_store
-    from core.profile_browser import compute_form, compute_records, count_trophies
+    from core.profile_data import compute_form, compute_records, count_trophies
     profile = config_store.profile(config_store.load())
     rows = _load_rows(logs_dir)
     form = compute_form(rows)
@@ -668,100 +887,212 @@ def render_home(logs_dir: str) -> str:
     sessions, trophies = len(rows), count_trophies(rows)
 
     name = _esc(profile.get("name") or "Driver")
-    bits = [b.replace("_", " ").title()
-            for b in (profile.get("experience"), profile.get("discipline"),
-                      profile.get("goal")) if b]
-    ident = f'<div class=id>{_esc(" · ".join(bits))}</div>' if bits else ""
+    # "Intermediate Formula Driver" — experience + discipline + "Driver".
+    from sessionlog import profile as prof
+    exp = prof.experience_label(profile.get("experience")) if profile.get("experience") else ""
+    disc = prof.discipline_label(profile.get("discipline")) if profile.get("discipline") else ""
+    sub_txt = (" ".join(p for p in (exp, disc) if p) + " Driver").strip()
+    sub = f'<div class=dh-sub>{_esc(sub_txt)}</div>' if (exp or disc) else ""
 
+    # hero grade + trend + rating bar
     if form:
         trend = form.get("trend")
         tcls = {"up": "up", "down": "down"}.get(trend, "")
         tword = {"up": "Improving", "down": "Slipping"}.get(trend, "Holding steady")
         tri = {"up": "▲ ", "down": "▼ "}.get(trend, "")
-        ov = (f'<div class="lg {_grade_class(form["letter"])}">{_esc(form["letter"])}</div>'
-              f'<div class=cap>OVERALL</div>'
-              f'<div class="tr {tcls}">{tri}{tword}</div>')
+        n = form.get("n") or 0
+        window = f'<span class=sm>last {n} session{"s" if n != 1 else ""}</span>' if n else ""
+        fill = max(0.0, min(100.0, float(form.get("score") or 0)))
+        gcls = _grade_class(form["letter"])
+        grade_html = (
+            f'<div class="dh-grade {gcls}">{_esc(form["letter"])}</div>'
+            f'<div class=dh-gcap>Driver Rating</div>'
+            f'<div class="dh-trend {tcls}">{tri}{tword}{window}</div>'
+            f'<div class=dh-bar><i style="width:{fill:.0f}%"></i></div>')
     else:
-        ov = '<div class="lg g-none">—</div><div class=cap>OVERALL</div>'
-
-    # driver hero (taps through to the driver editor) — flush, no card box
-    driver = (
-        f'<a class="sec first driver" href="/app/driver">'
-        f'{_avatar_html(profile)}'
-        f'<div class=who><div class=nm>{name}</div>{ident}</div>'
-        f'<div class=ov>{ov}</div></a>')
-
-    # stat tiles — companion layout
-    def _tile(cap, val, cls="", href=None, chev=False):
-        inner = (f'<div class=cap>{cap}</div><div class="v {cls}">{_esc(val)}</div>'
-                 + ('<span class=chev>&#8250;</span>' if chev else ''))
-        if href:
-            return f'<a class="stat2 tap" href="{href}">{inner}</a>'
-        return f'<div class=stat2>{inner}</div>'
+        grade_html = ('<div class="dh-grade g-none">—</div>'
+                      '<div class=dh-gcap>Driver Rating</div>')
 
     dist = rec.get("total_distance_km")
-    cons = rec.get("consistency")
-    streak = rec.get("clean_streak")
-    fav_car = rec.get("favourite_car")
-    fav_trk = rec.get("most_sessions")
-    row1 = (_tile("SESSIONS", str(sessions), href="/app/sessions", chev=True)
-            + _tile("TROPHIES", str(trophies), href="/app/trophies", chev=True)
-            + _tile("DISTANCE", f'{dist:,.0f} km' if dist else "—", "mono"))
-    row2 = (_tile("FAV CAR", (fav_car or {}).get("name", "—"))
-            + _tile("CLEAN RUN", f'{streak["value"]} laps' if streak else "—", "mono"))
-    row3 = (_tile("FAV TRACK", (fav_trk or {}).get("name", "—"))
-            + _tile("CONSISTENCY", f'±{cons["value"]:.2f}s' if cons else "—", "mono"))
-    tiles = (f'<div class=statgrid3>{row1}</div>'
-             f'<div class=statgrid2>{row2}</div>'
-             f'<div class=statgrid2>{row3}</div>')
+    dist_txt = f'{dist:,.0f}' if dist else "—"
+    hero = (
+        '<div class=dh-hero>'
+        f'<a class=dh-top href="/app/driver">'
+        f'<div class=dh-who>{_avatar_html(profile, px=64)}'
+        f'<div class=dh-nm>{name}</div>{sub}</div>'
+        f'{grade_html}</a>'
+        '<div class=dh-career>'
+        f'<a class=dh-c href="/app/sessions"><b>{sessions}</b>'
+        f'<span>Sessions <i class=go>&#8250;</i></span></a>'
+        f'<div class=dh-c><b>{dist_txt}</b><span>km driven</span></div>'
+        f'<a class=dh-c href="/app/trophies"><b class=amb>{trophies}</b>'
+        f'<span>Trophies <i class=go>&#8250;</i></span></a>'
+        '</div></div>')
 
-    body = driver + f'<div class=sec>{tiles}</div>'
-    body += _recent_block(rows)
-    body += ('<div class="sec btnrow">'
-             '<a class="bigbtn ghost" href="/app/journal">Journal</a>'
-             '<a class="bigbtn ghost" href="/app/trophies">Trophies</a>'
-             '<a class="bigbtn" href="/app/tracks">Tracks</a></div>')
+    # Rotating "Today's insight" — a fresh, data-backed line on every home visit.
+    from core import insights
+    tip = insights.home_insight(rows)
+    insight_html = ""
+    if tip:
+        insight_html = ('<section class=dh-sec><div class=dh-insight>'
+                        "<div class=dh-icap>Today's insight</div>"
+                        f'<div class=dh-itext>{_esc(tip)}</div></div></section>')
+
+    body = hero + insight_html + _dh_latest(logs_dir, rows) \
+        + _dh_performance(rec) + _dh_activity(rows)
+    body += ('<div class=dh-tiles>'
+             '<a class=dh-tile href="/app/journal">'
+             '<div class=ti>&#128214; Journal</div>'
+             '<div class=ts>Review every session</div></a>'
+             '<a class=dh-tile href="/app/tracks">'
+             '<div class=ti>&#127937; Tracks</div>'
+             '<div class=ts>Circuit maps</div></a></div>')
     return render_shell("Profile", body, "home")
 
 
-def _recent_block(rows) -> str:
-    from sessionlog import circuits
+def _dh_latest(logs_dir, rows) -> str:
+    """Latest-session card — grade chip, track, session type · laps · date, and
+    a faint circuit outline (mapped tracks only) bleeding into the right edge."""
     if not rows:
         return ""
-    out = ['<h1 class=page style="margin-top:18px">Recent</h1>']
-    # latest session
-    r = rows[0]
     from sessionlog import circuits
+    r = rows[0]
     trk = circuits.display_name(r.get("game"), r.get("track")) or r.get("track") or ""
     g = _grade_of(r)
-    gl = f'{g["letter"]} · ' if (g and g.get("letter")) else ""
+    gcls = _grade_class(g["letter"]) if (g and g.get("letter")) else "g-none"
+    chip = (f'<span class="dh-lg {gcls}">{_esc(g["letter"])}</span>'
+            if (g and g.get("letter")) else "")
+    stype = (r.get("session_type") or "").replace("_", " ").title()
     laps = r.get("lap_count") or 0
-    when = r.get("date").strftime("%d %b %Y") if r.get("date") else ""
-    out.append(
-        f'<a class=recent href="/app/session/{_esc(r["filename"])}">'
-        f'<div class=rc><div class=rcap>LATEST SESSION</div>'
-        f'<div class=rt>{_esc(gl)}{_esc(trk)}</div>'
-        f'<div class=rs>{laps} laps · {_esc(when)}</div></div>'
-        f'<span class=chev>&#8250;</span></a>')
-    # latest milestone
+    when = r.get("date").strftime("%d %b") if r.get("date") else ""
+    meta = " · ".join(x for x in (stype, f"{laps} laps", when) if x)
+    outline = _dh_circuit_outline(logs_dir, r)
+    return (
+        '<section class=dh-sec><p class=dh-label>Latest session</p>'
+        f'<a class=dh-latest href="/app/session/{_esc(r["filename"])}">'
+        f'{outline}'
+        f'<div class=dh-lbody>{chip}'
+        f'<div class=dh-lt>{_esc(trk)}</div>'
+        f'<div class=dh-lm>{_esc(meta)}</div></div>'
+        '<span class=chev>&#8250;</span></a></section>')
+
+
+def _dh_circuit_outline(logs_dir, r) -> str:
+    """Faint racing-line polyline for the latest-session card, when the track is
+    mapped for the driven class (F1). Empty otherwise — pure decoration."""
     try:
-        from sessionlog import grading
+        import os
+        from sessionlog import trackmap
+        trackmap.set_tracks_dir(os.path.join(logs_dir, "..", "tracks"))
+        tm = trackmap.find_map(r.get("game"), r.get("track"))
+        if not tm:
+            return ""
+        geo = _racing_geometry(tm, r.get("car_class"))
+        if not geo or not geo.get("racing"):
+            return ""
+    except Exception:
+        return ""
+    racing = geo["racing"]
+    minx, minz, maxx, maxz = geo["bounds"]
+    w = max(1.0, maxx - minx)
+    h = max(1.0, maxz - minz)
+    pad = 0.06 * max(w, h)
+    vbw, vbh = w + 2 * pad, h + 2 * pad
+
+    def sx(x): return (maxx - x) + pad
+    def sy(z): return (maxz - z) + pad
+    pts = " ".join(f"{sx(p[0]):.1f},{sy(p[1]):.1f}" for p in racing)
+    sw = max(vbw, vbh) * 0.02
+    return (f'<div class=dh-circ><svg viewBox="0 0 {vbw:.0f} {vbh:.0f}" '
+            f'preserveAspectRatio="xMidYMid meet">'
+            f'<polyline points="{pts}" stroke-width="{sw:.2f}"></polyline>'
+            f'</svg></div>')
+
+
+def _consistency_rating(value):
+    """(label, css-class, fill%) for a lap-time std-dev in seconds. Lower is
+    tighter; bands tuned for lap-to-lap spread, fill inversely proportional."""
+    if value <= 0.06:
+        band = ("Excellent", "good")
+    elif value <= 0.12:
+        band = ("Strong", "good")
+    elif value <= 0.20:
+        band = ("Steady", "mid")
+    elif value <= 0.35:
+        band = ("Loose", "mid")
+    else:
+        band = ("Wide", "dim")
+    fill = max(6.0, min(100.0, (0.40 - value) / 0.40 * 100))
+    return band[0], band[1], fill
+
+
+def _dh_performance(rec) -> str:
+    """Borderless key/value rows — consistency (with rating + bar), longest clean
+    run, most-driven track and car. Only rows we have data for. (The car stat is
+    most-driven by frequency, not a user 'favourite' — that's the session star.)"""
+    rows = []
+    cons = rec.get("consistency")
+    if cons and cons.get("value") is not None:
+        label, cls, fill = _consistency_rating(cons["value"])
+        rows.append(
+            '<div class=dh-kv><div class=k>Consistency</div>'
+            f'<div class=fill><span class="rate {cls}">{label}</span>'
+            f'<span class=mini><i style="width:{fill:.0f}%"></i></span>'
+            f'<span class=v>±{cons["value"]:.2f}s</span></div></div>')
+    streak = rec.get("clean_streak")
+    if streak and streak.get("value") is not None:
+        rows.append(
+            '<div class=dh-kv><div class=k>Longest clean run</div>'
+            f'<div class=fill><span class=v>{streak["value"]} laps</span></div></div>')
+    fav_trk = rec.get("most_sessions")
+    if fav_trk and fav_trk.get("name"):
+        extra = fav_trk.get("count")
+        tail = (f'<span class="rate dim">{extra} sessions</span>'
+                if extra else "")
+        rows.append(
+            '<div class=dh-kv><div class=k>Most-driven track</div>'
+            f'<div class=fill><span class=v>{_esc(fav_trk["name"])}</span>'
+            f'{tail}</div></div>')
+    fav_car = rec.get("favourite_car")
+    if fav_car and fav_car.get("name"):
+        rows.append(
+            '<div class=dh-kv><div class=k>Most-driven car</div>'
+            f'<div class=fill><span class=v>{_esc(fav_car["name"])}</span></div></div>')
+    if not rows:
+        return ""
+    return ('<section class=dh-sec><p class=dh-label>Performance</p>'
+            f'<div class=dh-perf>{"".join(rows)}</div></section>')
+
+
+def _dh_activity(rows) -> str:
+    """Recent-activity feed — every milestone the most recent milestone-setting
+    session earned (PB, sector records, clean streak, A-execution). All real,
+    from grading.milestones; empty when there's no history to beat yet."""
+    try:
+        from sessionlog import grading, circuits
         latest = grading.latest_milestone(rows)
     except Exception:
         latest = None
-    if latest:
-        record, ms = latest
-        m = ms[0]
-        icon = {"🏆": "🏆", "⭐": "⭐", "🔥": "🔥"}.get(m.get("icon", ""), "🏆")
-        trk2 = circuits.display_name(record.get("game"), record.get("track")) \
-            or record.get("track") or ""
-        out.append(
-            f'<a class=recent href="/app/session/{_esc(record.get("filename",""))}">'
-            f'<div class=rc><div class=rcap>LATEST MILESTONE</div>'
-            f'<div class=rt>{icon} {_esc(m.get("title",""))}</div>'
-            f'<div class=rs>{_esc(m.get("detail",""))} · {_esc(trk2)}</div></div>'
-            f'<span class=chev>&#8250;</span></a>')
-    return "".join(out)
+    if not latest:
+        return ""
+    record, ms = latest
+    fname = _esc(record.get("filename", ""))
+    trk = circuits.display_name(record.get("game"), record.get("track")) \
+        or record.get("track") or ""
+    items = []
+    for m in ms[:3]:
+        icon = m.get("icon") or "🏆"
+        detail = m.get("detail", "")
+        tail = f' · {_esc(trk)}' if trk else ""
+        items.append(
+            f'<a class=dh-act href="/app/session/{fname}">'
+            f'<span class=ic>{icon}</span>'
+            f'<div><div class=h>{_esc(m.get("title",""))}</div>'
+            f'<div class=d>{_esc(detail)}{tail}</div></div></a>')
+    if not items:
+        return ""
+    return ('<section class=dh-sec><p class=dh-label>Recent activity</p>'
+            f'<div class=dh-feed>{"".join(items)}</div></section>')
 
 
 # ── page: settings (theme + text size, per-browser via localStorage) ────────
@@ -792,10 +1123,24 @@ def render_settings() -> str:
         '<div class=opt data-v="1.15">Medium</div>'
         '<div class=opt data-v="1.32">Large</div></div>'
         '<p class=muted style="font-size:12px">Saved in cookies on this device.</p></div>'
-        '<div class=sec><p class=label>Web companion</p>'
-        '<p class=muted>These pages are served from your Raspberry Pi over the local '
-        'network. To turn the web companion off, or keep it running during gameplay, '
-        'use <b>SETTINGS → DATA</b> on the dashboard itself.</p></div>'
+        # Backup / restore + diagnostics — wired by the app shell (PWA); the Pi
+        # bundles/unpacks the archive and streams the app log.
+        '<div class=sec><p class=label>Backup &amp; restore</p>'
+        '<p class=muted style="font-size:12px;margin-bottom:10px">Save your sessions '
+        'and tracks off-device (iCloud / Files) — your Shfonic Dash is your archive '
+        'now. Choose '
+        'what to back up:</p>'
+        '<div class=optrow id=bk-scope>'
+        '<div class="opt on" data-v=all>All</div>'
+        '<div class=opt data-v=sessions>Sessions</div>'
+        '<div class=opt data-v=tracks>Tracks</div></div>'
+        '<div class=btnrow style="margin-top:10px">'
+        '<a class=bigbtn id=bk-download>Download backup</a>'
+        '<a class="bigbtn ghost" id=bk-restore>Restore…</a></div></div>'
+        '<div class=sec><p class=label>Diagnostics</p>'
+        '<a class="bigbtn ghost" id=bk-logs>Download logs</a>'
+        '<a href="#import" class=muted style="display:inline-block;margin-top:12px;'
+        'font-size:12px">Import a single session or track file ›</a></div>'
         + script)
     return render_shell("Settings", body, "settings")
 
@@ -868,8 +1213,8 @@ def render_driver(logs_dir: str, saved: bool = False) -> str:
     confirmation banner that fades out after a few seconds."""
     from sessionlog import avatar
     from core import config_store
-    from core.profile_browser import (compute_form, compute_records,
-                                       count_trophies, record_tiles)
+    from core.profile_data import (compute_form, compute_records,
+                                    count_trophies, record_tiles)
     profile = config_store.profile(config_store.load())
     rows = _load_rows(logs_dir)
     form = compute_form(rows)
@@ -955,6 +1300,43 @@ def render_driver(logs_dir: str, saved: bool = False) -> str:
 
 # ── page: session list (flat) ───────────────────────────────────────────────
 
+_PAGE_SIZE = 20
+
+
+def _as_page(v) -> int:
+    """A ?page= value → a 1-based int, defaulting to 1 on anything odd."""
+    try:
+        return max(1, int(v))
+    except (TypeError, ValueError):
+        return 1
+
+
+def _page_slice(items, page):
+    """Return (page_items, page, total_pages). `page` is clamped into range so a
+    stale/too-large page never shows an empty list."""
+    total = max(1, (len(items) + _PAGE_SIZE - 1) // _PAGE_SIZE)
+    page = max(1, min(page, total))
+    start = (page - 1) * _PAGE_SIZE
+    return items[start:start + _PAGE_SIZE], page, total
+
+
+def _pager(base: str, page: int, total: int) -> str:
+    """Prev/next pager reusing the journal's month-bar style. `base` is the page
+    URL without a page= param (its own query, if any, is preserved)."""
+    if total <= 1:
+        return ""
+    sep = "&" if "?" in base else "?"
+
+    def _href(p):
+        return f"{base}{sep}page={p}"
+    prev = (f'<a class=mnav href="{_href(page - 1)}">&#8249;</a>' if page > 1
+            else '<span class="mnav off">&#8249;</span>')
+    nxt = (f'<a class=mnav href="{_href(page + 1)}">&#8250;</a>' if page < total
+           else '<span class="mnav off">&#8250;</span>')
+    return (f'<div class=monthbar>{prev}'
+            f'<span class=ml>PAGE {page} / {total}</span>{nxt}</div>')
+
+
 def _session_row(rec, record_time=None, compact=False) -> str:
     """One session row. `record_time`, when given, is the fastest lap across the
     group being listed — only the session(s) matching it show the magenta record
@@ -1008,7 +1390,7 @@ def _session_row(rec, record_time=None, compact=False) -> str:
         f'{laps} lap{"s" if laps != 1 else ""}{ok}</div></a>')
 
 
-def render_sessions(logs_dir: str, game_filter: str = None) -> str:
+def render_sessions(logs_dir: str, game_filter: str = None, page=1) -> str:
     rows = _load_rows(logs_dir)
     games, seen = [], set()
     for r in rows:
@@ -1031,10 +1413,15 @@ def render_sessions(logs_dir: str, game_filter: str = None) -> str:
 
     shown = [r for r in rows if game_filter is None or r.get("game") == game_filter]
     if not shown:
-        rows_html = '<p class=empty>No sessions yet — drive one to see it here.</p>'
-    else:
-        rows_html = '<div class=flush>' + "".join(_session_row(r) for r in shown) + '</div>'
-    body = _subtab_bar("sessions") + chips + rows_html
+        body = _subtab_bar("sessions") + chips + \
+            '<p class=empty>No sessions yet — drive one to see it here.</p>'
+        return render_shell("Sessions", body, "sessions")
+
+    page_rows, page, total = _page_slice(shown, _as_page(page))
+    base = "/app/sessions" if game_filter is None else f"/app/sessions?game={game_filter}"
+    pager = _pager(base, page, total)
+    rows_html = '<div class=flush>' + "".join(_session_row(r) for r in page_rows) + '</div>'
+    body = _subtab_bar("sessions") + chips + pager + rows_html + pager
     return render_shell("Sessions", body, "sessions")
 
 
@@ -1047,7 +1434,7 @@ def _subtab_bar(active: str) -> str:
         for h, k, l in tabs) + '</div>')
 
 
-def render_favourites(logs_dir: str) -> str:
+def render_favourites(logs_dir: str, page=1) -> str:
     from sessionlog import records
     try:
         records.set_cache_dir(logs_dir)
@@ -1055,11 +1442,16 @@ def render_favourites(logs_dir: str) -> str:
         favs = records.favourites()
     except Exception:
         favs = []
-    rows_html = ('<div class=flush>' + "".join(_session_row(r) for r in favs) + '</div>'
-                 if favs else
-                 '<p class=empty>No favourites yet — open a session and tap the '
-                 'star to pin it here.</p>')
-    return render_shell("Favourites", _subtab_bar("favourites") + rows_html,
+    if not favs:
+        body = (_subtab_bar("favourites")
+                + '<p class=empty>No favourites yet — open a session and tap the '
+                  'star to pin it here.</p>')
+        return render_shell("Favourites", body, "sessions")
+    page_rows, page, total = _page_slice(favs, _as_page(page))
+    pager = _pager("/app/favourites", page, total)
+    rows_html = '<div class=flush>' + "".join(_session_row(r) for r in page_rows) + '</div>'
+    return render_shell("Favourites",
+                        _subtab_bar("favourites") + pager + rows_html + pager,
                         "sessions")
 
 
@@ -1464,7 +1856,7 @@ def _qs(d: dict) -> str:
 # ── page: session detail ────────────────────────────────────────────────────
 
 def render_session(logs_dir: str, filename: str) -> str:
-    from core.session_summary import build_summary
+    from core.summary_data import build_summary
     from sessionlog import circuits
     from sessionlog.parser import format_lap_time, parse
 
@@ -1486,14 +1878,35 @@ def render_session(logs_dir: str, filename: str) -> str:
     stype = (session.get("session_type") or "").strip().lower()
     is_race = stype in _RACE_TYPES
 
-    head = _detail_header(summary, session, fmt, is_race, logs_dir)
+    # Share icon (top-right of the header) — opens the OS share sheet with the AI
+    # brief (secure context), or copies it. No separate share screen.
+    brief = _share_text(summary, session, fmt)
+    share_icon = (
+        '<button id=sharebtn aria-label="Share notes" '
+        'style="background:none;border:none;cursor:pointer;padding:0;color:var(--text2);'
+        'line-height:0">'
+        '<svg width=22 height=22 viewBox="0 0 24 24" fill=none stroke=currentColor '
+        'stroke-width=2 stroke-linecap=round stroke-linejoin=round>'
+        '<path d="M12 3v13"></path><path d="M8 7l4-4 4 4"></path>'
+        '<path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"></path></svg></button>')
+
+    head = _detail_header(summary, session, fmt, is_race, logs_dir, share_icon)
     body = head
     body += _lap_table(session, is_race)
     body += _chart_card(session, summary, is_race, logs_dir)
     body += _minimap_card(session, summary, filename)
     body += _standings_table(session, format_lap_time)
     body += _notes_block(summary)
-    body += _share_block(summary, session, fmt)
+    body += (f'<textarea id=sharesrc hidden>{_esc(brief)}</textarea>'
+             '<script>(function(){var b=document.getElementById("sharebtn"),'
+             'a=document.getElementById("sharesrc");if(!b||!a)return;'
+             'b.addEventListener("click",function(){var t=a.value;'
+             'if(navigator.share){navigator.share({title:"Session notes",text:t})'
+             '.catch(function(){});}'
+             'else if(navigator.clipboard){navigator.clipboard.writeText(t)'
+             '.then(function(){},function(){});}'
+             'else{a.hidden=false;a.focus();a.select();'
+             'try{document.execCommand("copy");}catch(e){}}});})();</script>')
     return render_shell(summary["track"] or "Session", body, "sessions")
 
 
@@ -1556,64 +1969,7 @@ def _share_journal(session):
         return None
 
 
-def _share_block(summary, session, fmt) -> str:
-    """A link to the dedicated share screen. The clipboard/share Web APIs only
-    work in a secure context (HTTPS/localhost); the Pi serves plain HTTP over the
-    LAN, so an inline copy button silently fails — the share screen uses a
-    selectable textarea + execCommand fallback that works over http."""
-    fn = summary.get("filename", "")
-    return (
-        '<div class=sec style="display:flex;align-items:center;justify-content:space-between;gap:12px">'
-        '<div><p class=label style="margin:0 0 3px">Share</p>'
-        '<span class=muted style="font-size:13px">Send these notes to an AI coach</span></div>'
-        f'<a class=sharebtn href="/app/session/{_esc(fn)}/share">Share notes ›</a></div>')
-
-
-def render_share(logs_dir: str, filename: str) -> str:
-    """A dedicated share screen: the plain-text session brief in a selectable
-    textarea with a Copy button (works over http via execCommand), so the driver
-    can paste the notes into an AI coach or a message."""
-    from core.session_summary import build_summary
-    from sessionlog.parser import parse
-    path = os.path.join(logs_dir, filename)
-    if not os.path.isfile(path):
-        return render_shell("Share", '<p class=empty>That session no longer exists.</p>')
-    try:
-        summary = build_summary(path)
-        with open(path, encoding="utf-8") as f:
-            session = parse(f.read(), filename)
-    except Exception:
-        summary = None
-    if not summary:
-        return render_shell("Share", '<p class=empty>Nothing to share for this session.</p>')
-    text = _share_text(summary, session, summary["fmt"])
-    lines = text.count("\n") + 1
-    trk = summary.get("track") or ""
-    back = (f'<a class=viewback href="/app/session/{_esc(filename)}">‹ Back to session</a>')
-    body = (
-        back
-        + '<div class="sec first"><p class=label>Share notes</p>'
-          f'<div class=combotitle>{_esc(trk)}</div>'
-          '<p class=muted style="font-size:12px;margin:6px 0 14px">Copy this brief and '
-          'paste it into an AI coach (ChatGPT, Claude…) or a message.</p>'
-          '<button class=savebtn id=copybtn type=button>Copy to clipboard</button>'
-          f'<details class=sharemore id=sharedet><summary>View full text · {lines} lines</summary>'
-          f'<textarea id=sharetext class=sharearea readonly rows=18>{_esc(text)}</textarea>'
-          '</details></div>'
-        '<script>(function(){var a=document.getElementById("sharetext"),'
-        'd=document.getElementById("sharedet"),'
-        'b=document.getElementById("copybtn");b.addEventListener("click",function(){'
-        'if(d)d.open=true;'
-        'a.focus();a.select();a.setSelectionRange(0,a.value.length);var ok=false;'
-        'try{ok=document.execCommand("copy");}catch(e){}'
-        'if(!ok&&navigator.clipboard){navigator.clipboard.writeText(a.value).then('
-        'function(){},function(){});}'
-        'b.textContent="Copied \\u2713";setTimeout(function(){'
-        'b.textContent="Copy to clipboard";},1600);});})();</script>')
-    return render_shell("Share", body, "sessions")
-
-
-def _detail_header(summary, session, fmt, is_race, logs_dir) -> str:
+def _detail_header(summary, session, fmt, is_race, logs_dir, share="") -> str:
     from sessionlog import circuits, records
     title = (circuits.display_name(session.get("game"), session.get("track"))
              or summary["track"] or summary["game_name"] or "Session")
@@ -1687,7 +2043,7 @@ def _detail_header(summary, session, fmt, is_race, logs_dir) -> str:
         f'<div class="sec first dhead">'
         f'<div class=top><div class=track-title style="font-size:24px">{_esc(title)}</div>'
         f'<div style="display:flex;align-items:center;gap:12px">'
-        f'{_badge(session.get("session_type"), session.get("session_subtype"))}{star}</div></div>'
+        f'{_badge(session.get("session_type"), session.get("session_subtype"))}{share}{star}</div></div>'
         + (f'<div class=loc>{_esc(loc)}</div>' if loc else "")
         + f'<div class=loc>{_esc(summary["game_name"])}'
           f'{"  ·  " + _esc(car) if car else ""}'
@@ -2235,27 +2591,51 @@ def _racing_geometry(tm, car_class):
             "bounds": (min(xs), min(zs), max(xs), max(zs))}
 
 
+def _raw_geometry(session, tm):
+    """Geometry from the raw driven path (``W`` rows) — the true driven line,
+    needing no racing line and undistorted by a line re-record. When a track map
+    exists its cosmetic orientation is applied so the path lines up with the
+    racing line; with no map the path draws on its own. ``None`` when the session
+    has no driven path."""
+    from sessionlog import lines, trackmap
+    path = lines.best_world_path(session)
+    if not path:
+        return None
+    racing_geo = _racing_geometry(tm, session.get("car_class")) if tm else None
+    deg = trackmap.orientation_deg(tm) if tm else 0.0
+    player = trackmap.rotate_xz([list(p) for p in path], deg) if deg else \
+        [list(p) for p in path]
+    racing = racing_geo["racing"] if racing_geo else None
+    pts = player + (racing or [])
+    xs = [p[0] for p in pts]
+    zs = [p[1] for p in pts]
+    return {"racing": racing, "player": player,
+            "bounds": (min(xs), min(zs), max(xs), max(zs))}
+
+
 def _minimap_card(session, summary, filename) -> str:
-    """The circuit map: the driven line vs the racing line when a lap profile
-    exists, else just the racing line with the session's incident markers. Shown
-    for any session at a mapped track (same condition as the full viewer), and
-    taps through to it."""
+    """The circuit map: prefer the raw driven line (``W`` rows) — over the racing
+    line when a track is mapped, on its own when it is not — falling back to the
+    offset-reconstructed line for older sessions, then to just the racing line +
+    incident markers. Shown for any session that has *some* line to draw, and
+    taps through to the full viewer."""
     from sessionlog import lines
     tm = summary.get("track_map")
-    if not tm:
-        return ""
-    offs = lines.best_line_offsets(session)
-    geo = lines.player_line_geometry(tm, offs) if offs else None
+    geo = _raw_geometry(session, tm)
+    if geo is None and tm:
+        offs = lines.best_line_offsets(session)
+        geo = lines.player_line_geometry(tm, offs) if offs else None
+        if geo is None:
+            geo = _racing_geometry(tm, session.get("car_class"))
     if geo is None:
-        geo = _racing_geometry(tm, session.get("car_class"))
-    if geo is None:
         return ""
-    events = lines.map_events(session, tm) or []
-    length = tm.get("game_track_length_m") or 0
+    events = (lines.map_events(session, tm) or []) if tm else []
+    length = (tm.get("game_track_length_m") or 0) if tm else 0
     svg = _minimap_svg(geo, events, length)
     has_driven = geo.get("player") is not None
-    caption = "Your line vs the racing line" if has_driven else \
-        "Circuit & incident markers"
+    caption = ("Your line vs the racing line" if (has_driven and geo.get("racing"))
+               else "Your driven line" if has_driven
+               else "Circuit & incident markers")
     href = f"/app/session/{_esc(filename)}/lines"
     return (f'<a class="sec mapcard" href="{href}">'
             f'<p class=label>{caption}</p>{svg}'
@@ -2271,6 +2651,7 @@ def _minimap_svg(geo, events, length) -> str:
     racing = geo["racing"]
     player = geo["player"]
     minx, minz, maxx, maxz = geo["bounds"]
+    has_racing = bool(racing)
     w = max(1.0, maxx - minx)
     h = max(1.0, maxz - minz)
     pad = 0.07 * max(w, h)
@@ -2284,7 +2665,7 @@ def _minimap_svg(geo, events, length) -> str:
         return " ".join(f"{sx(p[0]):.1f},{sy(p[1]):.1f}" for p in pts)
 
     marks = ""
-    n = len(racing)
+    n = len(racing) if has_racing else 0
     if length and n:
         for ev in events:
             dist = ev.get("distance")
@@ -2302,23 +2683,25 @@ def _minimap_svg(geo, events, length) -> str:
     # it's the only line (races/practice with no driven profile).
     racing_stroke = RACING if player else DRIVEN
     racing_w = sw if player else sw * 1.4
+    racing_poly = (f'<polyline points="{poly(racing)}" fill="none" '
+                   f'stroke="{racing_stroke}" stroke-width="{racing_w:.2f}" '
+                   f'stroke-linejoin="round" '
+                   f'opacity="{0.7 if player else 1}"></polyline>') if has_racing else ""
     driven = (f'<polyline points="{poly(player)}" fill="none" stroke="{DRIVEN}" '
               f'stroke-width="{sw*1.7:.2f}" stroke-linejoin="round" '
               f'stroke-linecap="round"></polyline>') if player else ""
     return (f'<svg class="chart" viewBox="0 0 {vb_w:.0f} {vb_h:.0f}" '
             f'preserveAspectRatio="xMidYMid meet" style="max-height:420px">'
-            f'<polyline points="{poly(racing)}" fill="none" stroke="{racing_stroke}" '
-            f'stroke-width="{racing_w:.2f}" stroke-linejoin="round" '
-            f'opacity="{0.7 if player else 1}"></polyline>'
-            f'{driven}{marks}</svg>')
+            f'{racing_poly}{driven}{marks}</svg>')
 
 
 # ── page: full session line viewer (vendored session_viewer.html) ───────────
 
 def render_line_viewer(logs_dir: str, filename: str) -> str | None:
     """Serve the vendored session_viewer.html with the session's line export
-    baked in via window.VIEWER_DATA. Returns None when the session has no
-    racing-line data (the caller 404s / redirects)."""
+    baked in via window.VIEWER_DATA. Returns None only when the session has
+    neither a mapped racing line nor any raw driven path (the caller 404s /
+    redirects)."""
     import json
     from sessionlog import lines, trackmap
     from sessionlog.parser import parse
@@ -2331,7 +2714,9 @@ def render_line_viewer(logs_dir: str, filename: str) -> str | None:
             session = parse(f.read(), filename)
         trackmap.set_tracks_dir(os.path.join(logs_dir, "..", "tracks"))
         tm = trackmap.find_map(session.get("game"), session.get("track"))
-        export = lines.session_line_export(session, tm) if tm else None
+        # Export even with no map — a session's raw driven paths (W rows) draw on
+        # their own, and a map dropped on later lines up (same world coords).
+        export = lines.session_line_export(session, tm)
     except Exception:
         log.exception("web: line viewer failed for %s", path)
         return None
@@ -2349,7 +2734,7 @@ def render_line_viewer(logs_dir: str, filename: str) -> str | None:
         viewer = viewer.replace("</head>", inject + "</head>", 1)
     else:
         viewer = inject + viewer
-    back = _viewer_back(f"/app/session/{filename}", "Session")
+    back = _viewer_back(f"/app/session/{filename}", "Back")
     return viewer.replace("</body>", back + "</body>", 1) \
         if "</body>" in viewer else viewer + back
 
@@ -2367,11 +2752,18 @@ def _viewer_back(href: str, label: str, extra: str = "") -> str:
         'background:rgba(12,13,16,.92);backdrop-filter:blur(6px);'
         'border-bottom:1px solid #232b38}</style>'
         f'<div id=sfbar>'
-        f'<a href="{href}" style="color:#ffb300;font:700 15px system-ui;'
+        f'<a id=sfback href="{href}" style="color:#ffb300;font:700 15px system-ui;'
         f'text-decoration:none">&#8249; {_esc(label)}</a>'
         f'<span style="font:600 12px ui-monospace,monospace;letter-spacing:.16em;'
         f'color:#8b95a6">SHFONIC · DASH</span>'
-        f'<span style="margin-left:auto">{extra}</span></div>')
+        f'<span style="margin-left:auto">{extra}</span></div>'
+        # In the PWA the viewer is inside an iframe — route Back through the
+        # parent shell (SPA nav) instead of navigating the iframe to a page it
+        # can't reach. Harmless in the server /app (no parent).
+        '<script>(function(){if(window.parent===window.self)return;'
+        'var b=document.getElementById("sfback");if(!b)return;'
+        'b.addEventListener("click",function(e){e.preventDefault();'
+        'parent.postMessage({type:"sf-nav",href:' + _js_str(href) + '},"*");});})();</script>')
 
 
 # ── page: tracks list + track map editor (vendored track_viewer.html) ───────
@@ -2420,11 +2812,11 @@ def render_tracks(tracks_dir: str) -> str:
             f'<span class=chev style="color:var(--amber);font-family:var(--mono);font-size:20px">&#8250;</span></a>')
     body = '<h1 class=page>Tracks</h1>'
     body += ("".join(rows) if rows else
-             '<p class=empty>No track maps yet. Record one on the dashboard '
+             '<p class=empty>No track maps yet. Record one on your Shfonic Dash '
              '(SELECT GAME → RECORD).</p>')
     body += ('<div class=card><p class=label>About</p><p class=muted>Tap a track to '
              'open the map editor — label corners, group complexes and edit notes, '
-             'then <b>Save to Pi</b> writes it straight back to the dashboard.</p></div>')
+             'then <b>Save</b> writes it straight back to your Shfonic Dash.</p></div>')
     return render_shell("Tracks", body, "tracks")
 
 
@@ -2449,18 +2841,25 @@ def render_track_viewer(tracks_dir: str, filename: str) -> str | None:
     # cookie-authed /app/track/<file>/save path.
     save_btn = ('<button id=sfSave style="font:700 14px system-ui;background:#ffb300;'
                 'color:#1a1300;border:none;border-radius:9px;padding:9px 16px;'
-                'cursor:pointer">Save to Pi</button>')
-    bar = _viewer_back("/app/tracks", "Tracks", save_btn)
+                'cursor:pointer">Save</button>')
+    bar = _viewer_back("/app/tracks", "Back", save_btn)
     script = (
         "<script>(function(){"
         "function load(){try{SHFONIC.embed();SHFONIC.load(" + _js_str(track_json) + ");}catch(e){}}"
         "if(window.SHFONIC)load();else window.addEventListener('load',load);"
         "var b=document.getElementById('sfSave');"
         "b.addEventListener('click',function(){var body=SHFONIC.export();"
+        # PWA (iframe): hand the edited map to the shell, which saves it locally
+        # and flags it to push to the Pi on the next Sync (offline-friendly).
+        "if(window.parent!==window.self){"
+        "parent.postMessage({type:'sf-track-save',file:'" + filename + "',map:body},'*');"
+        "SHFONIC.markSaved();b.textContent='Saved \\u2713';"
+        "setTimeout(function(){b.textContent='Save';},1500);return;}"
+        # Server /app: cookie-authed POST straight to the Pi.
         "fetch('/app/track/" + filename + "/save',{method:'POST',"
         "headers:{'Content-Type':'application/json'},body:body}).then(function(r){"
         "if(r.ok){SHFONIC.markSaved();b.textContent='Saved \\u2713';"
-        "setTimeout(function(){b.textContent='Save to Pi';},1500);}"
+        "setTimeout(function(){b.textContent='Save';},1500);}"
         "else b.textContent='Save failed';}).catch(function(){b.textContent='Save failed';});"
         "});})();</script>")
     inject = bar + script

@@ -1,6 +1,6 @@
 """Shared tests for sessionlog.career — overall recent-form grade.
 
-Runs in both the ShfonicDash repo and (via sync_shared.py) the
+Runs in both the SimRacingTelemetry repo and (via sync_shared.py) the
 companion app.
 """
 from sessionlog import career

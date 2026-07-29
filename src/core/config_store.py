@@ -18,6 +18,41 @@ def save(config: dict) -> None:
         json.dump(config, f, indent=2)
 
 
+# The offline PWA's HTTPS port — must match core.log_server._TLS_PORT.
+_PWA_TLS_PORT = 8766
+# The plain-HTTP port — must match core.log_server._PORT. The setup wizard is
+# served here (the phone can't reach the HTTPS origin until it trusts the cert).
+_HTTP_PORT = 8765
+
+
+def pwa_host(config: dict) -> str:
+    """Hostname the offline-PWA URL + its TLS cert use. Defaults to the Pi's own
+    mDNS name (<hostname>.local) so the self-signed cert (tools/gen_cert.py uses
+    the same default) and the pairing QR agree with zero config on any Pi name.
+    Override with a "pwa_host" config key (e.g. a fixed IP, or a custom name)."""
+    host = (config or {}).get("pwa_host")
+    if host:
+        return host
+    try:
+        import socket
+        name = socket.gethostname().split(".")[0] or "shfonicdash"
+    except Exception:
+        name = "shfonicdash"
+    return f"{name}.local"
+
+
+def pwa_url(config: dict, token: str) -> str:
+    """Full pairing URL for the offline PWA: https://<host>:8766/pwa/?key=..."""
+    return f"https://{pwa_host(config)}:{_PWA_TLS_PORT}/pwa/?key={token}"
+
+
+def setup_url(config: dict, token: str) -> str:
+    """Device-pairing setup-wizard URL (plain HTTP, pre-cert):
+    http://<host>:8765/setup?token=... — the token gates the wizard + the CA
+    cert download, and is only live while the on-Pi pairing QR is displayed."""
+    return f"http://{pwa_host(config)}:{_HTTP_PORT}/setup?token={token}"
+
+
 def last_game(config: dict) -> str:
     """The game id the driver last selected from the menu (empty if none).
     Persisted so the home "CONTINUE WITH" tile reflects the last game *chosen*

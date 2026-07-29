@@ -2,16 +2,22 @@
 import csv
 import hashlib
 import json
+import logging
 import os
 import re
 import socket
+import ssl
 import threading
 from datetime import datetime
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
-_PORT    = 8765
+_PORT     = 8765
+# The offline PWA needs an HTTPS origin (iOS won't register a service worker
+# otherwise). A second server binds here with a self-signed cert; the plain HTTP
+# server on _PORT is left untouched for the Pythonista companion sync.
+_TLS_PORT = 8766
 # Type label may contain underscores (sprint_qualifying); an optional numeric
 # suffix disambiguates same-minute collisions (session_..._race_2.csv).
 _FILE_RE = re.compile(r'^session_(\d{8})_(\d{4})_([a-z_]+?)(?:_(\d+))?\.csv$')
@@ -211,6 +217,14 @@ class _Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        # The offline PWA (/pwa/...) is a static app shell + self-hosted Pyodide
+        # runtime + Python bundle. It is not sensitive (the session data it reads
+        # still comes from the Bearer-gated API below, same origin), so it is
+        # served publicly — before the auth gate.
+        if self.path == "/pwa" or self.path.startswith("/pwa/") \
+                or self.path.startswith("/pwa?"):
+            self._serve_pwa()
+            return
         # The web companion (/app/...) is browser-facing and cannot send a
         # Bearer header on a navigation, so it authorises off a session cookie
         # instead — handled entirely in _serve_app, before the API's Bearer
@@ -219,11 +233,22 @@ class _Handler(BaseHTTPRequestHandler):
                 or self.path.startswith("/app?"):
             self._serve_app()
             return
+        # Device-pairing setup wizard + gated CA-cert download. Reachable only
+        # while a setup session is active (one-time token from the on-Pi QR),
+        # so the cert is never a standing public endpoint. Before the auth gate
+        # (it authorises on its own token, not the Bearer API token).
+        if self.path == "/setup" or self.path.startswith("/setup/") \
+                or self.path.startswith("/setup?"):
+            self._serve_setup()
+            return
         if not self._authorised():
             self._reject(401, "pairing code required")
             return
-        if self.path == "/index.json":
-            self._serve_index()
+        if self.path == "/index.json" or self.path.startswith("/index.json?"):
+            # ?all=1 bypasses the share window — the offline PWA pulls the whole
+            # personal archive, not just what the Pythonista window exposes.
+            q = parse_qs(urlsplit(self.path).query)
+            self._serve_index(all_sessions="all" in q)
         elif self.path == "/profile.json":
             self._serve_profile()
         elif self.path == "/tracks/index.json":
@@ -232,6 +257,11 @@ class _Handler(BaseHTTPRequestHandler):
             self._serve_track(self.path[len("/tracks/"):])
         elif self.path.endswith(".csv") and "/" not in self.path.lstrip("/"):
             self._serve_csv(self.path.lstrip("/"))
+        elif self.path.startswith("/backup.zip"):
+            q = parse_qs(urlsplit(self.path).query)
+            self._serve_backup((q.get("scope") or ["all"])[0])
+        elif self.path == "/applog.txt" or self.path.startswith("/applog.txt?"):
+            self._serve_applog()
         else:
             self.send_response(404)
             self.end_headers()
@@ -247,6 +277,10 @@ class _Handler(BaseHTTPRequestHandler):
     def do_PUT(self):
         if not self._authorised():
             self._reject(401, "pairing code required")
+            return
+        if self.path == "/restore" or self.path.startswith("/restore?"):
+            q = parse_qs(urlsplit(self.path).query)
+            self._restore((q.get("scope") or ["all"])[0])
             return
         if self.path == "/profile.json":
             self._put_profile()
@@ -285,19 +319,28 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(out)
 
-    def _serve_index(self):
+    def _serve_index(self, all_sessions: bool = False):
         logs_dir = self.server.logs_dir
-        window   = self.server.window_days
+        window   = -1 if all_sessions else self.server.window_days
         sessions = []
         try:
-            for fname in sorted(os.listdir(logs_dir), reverse=True):
-                if not _in_share_window(fname, window):
-                    continue
-                meta = _session_meta(logs_dir, fname)
-                if meta:
-                    sessions.append(meta)
+            names = sorted(os.listdir(logs_dir), reverse=True)
         except Exception:
-            pass
+            names = []
+        # Per-file guard: one unreadable/corrupt CSV must not truncate the index.
+        # The PWA's delete-reconcile trusts ?all=1 as the complete Pi archive, so
+        # a short list would make it delete good offline sessions.
+        for fname in names:
+            if not _in_share_window(fname, window):
+                continue
+            try:
+                meta = _session_meta(logs_dir, fname)
+            except Exception:
+                logging.getLogger("log_server").exception(
+                    "index: skipping unreadable %s", fname)
+                continue
+            if meta:
+                sessions.append(meta)
         body = json.dumps({
             "sessions":    sessions,
             "server_time": datetime.now().isoformat(timespec="seconds"),
@@ -307,6 +350,110 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    # ── backup / restore / diagnostics (v0.89.0) ─────────────────────────
+    # The Pi is the archive now (no Pythonista companion). GET /backup.zip
+    # downloads a scoped zip of the session CSVs and/or track maps to save
+    # off-device (iCloud/Files); PUT /restore unpacks one back. GET /applog.txt
+    # streams the rotating app log for troubleshooting. All Bearer-authed.
+
+    _MAX_RESTORE = 64 * 1024 * 1024   # 64 MB — a whole archive is a few MB
+
+    def _serve_backup(self, scope):
+        import io
+        import zipfile
+        scope = scope if scope in ("all", "sessions", "tracks") else "all"
+        logs_dir = self.server.logs_dir
+        tracks_dir = self._tracks_dir()
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            if scope in ("all", "sessions"):
+                for f in sorted(os.listdir(logs_dir)):
+                    if _FILE_RE.match(f):
+                        z.write(os.path.join(logs_dir, f), "logs/" + f)
+            if scope in ("all", "tracks") and tracks_dir and os.path.isdir(tracks_dir):
+                for f in sorted(os.listdir(tracks_dir)):
+                    if _TRACK_FILE_RE.match(f):
+                        z.write(os.path.join(tracks_dir, f), "tracks/" + f)
+        data = buf.getvalue()
+        stamp = datetime.now().strftime("%Y%m%d-%H%M")
+        name = f"shfonic-{scope}-{stamp}.zip"
+        self.send_response(200)
+        self.send_header("Content-Type", "application/zip")
+        self.send_header("Content-Disposition", f'attachment; filename="{name}"')
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _restore(self, scope):
+        import io
+        import zipfile
+        scope = scope if scope in ("all", "sessions", "tracks") else "all"
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+        except ValueError:
+            length = 0
+        if not 0 < length <= self._MAX_RESTORE:
+            self._reject(413, "bad content length")
+            return
+        body = self.rfile.read(length)
+        logs_dir = self.server.logs_dir
+        tracks_dir = self._tracks_dir()
+        restored = 0
+        try:
+            with zipfile.ZipFile(io.BytesIO(body)) as z:
+                for entry in z.namelist():
+                    base = os.path.basename(entry)     # ignore any path prefix
+                    is_session = (entry.startswith("logs/") or "/" not in entry) \
+                        and _FILE_RE.match(base)
+                    is_track = entry.startswith("tracks/") and _TRACK_FILE_RE.match(base)
+                    if is_session and scope in ("all", "sessions"):
+                        with open(os.path.join(logs_dir, base), "wb") as f:
+                            f.write(z.read(entry))
+                        restored += 1
+                    elif is_track and scope in ("all", "tracks") and tracks_dir:
+                        os.makedirs(tracks_dir, exist_ok=True)
+                        with open(os.path.join(tracks_dir, base), "wb") as f:
+                            f.write(z.read(entry))
+                        restored += 1
+        except (zipfile.BadZipFile, OSError) as e:
+            self._reject(400, f"could not read backup: {e}")
+            return
+        try:                                            # re-index restored sessions
+            from sessionlog import records
+            records.set_cache_dir(logs_dir)
+            records.sync()
+        except Exception:
+            pass
+        out = json.dumps({"ok": True, "restored": restored, "scope": scope}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(out)))
+        self.end_headers()
+        self.wfile.write(out)
+
+    def _serve_applog(self):
+        """The rotating app log (logs/dashboard.log*), oldest→newest, as text."""
+        logs_dir = self.server.logs_dir
+        parts = []
+        for name in ("dashboard.log.3", "dashboard.log.2", "dashboard.log.1",
+                     "dashboard.log"):
+            p = os.path.join(logs_dir, name)
+            if os.path.isfile(p):
+                try:
+                    with open(p, encoding="utf-8", errors="replace") as f:
+                        parts.append(f.read())
+                except OSError:
+                    pass
+        data = ("".join(parts) or "(no log yet)").encode("utf-8", "replace")
+        stamp = datetime.now().strftime("%Y%m%d-%H%M")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Disposition",
+                         f'attachment; filename="shfonic-log-{stamp}.txt"')
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
 
     # ── web companion (v0.63.0) ──────────────────────────────────────────
     # Mobile HTML mirror of the Pythonista companion, served under /app on the
@@ -516,12 +663,14 @@ class _Handler(BaseHTTPRequestHandler):
                 self.wfile.write(body)
             elif path == "/app/sessions":
                 game = (query.get("game") or [None])[0]
-                self._send_html(200, web_app.render_sessions(logs_dir, game))
+                page = (query.get("page") or ["1"])[0]
+                self._send_html(200, web_app.render_sessions(logs_dir, game, page))
             elif path == "/app/browse":
                 sel = {k: (query.get(k) or [None])[0] for k in ("g", "c", "t", "s")}
                 self._send_html(200, web_app.render_browse(logs_dir, sel))
             elif path == "/app/favourites":
-                self._send_html(200, web_app.render_favourites(logs_dir))
+                page = (query.get("page") or ["1"])[0]
+                self._send_html(200, web_app.render_favourites(logs_dir, page))
             elif path == "/app/trophies":
                 self._send_html(200, web_app.render_trophies(logs_dir))
             elif path.startswith("/app/trophy/"):
@@ -555,13 +704,6 @@ class _Handler(BaseHTTPRequestHandler):
                         "Not found", '<p class="empty">Unknown track map.</p>'))
                 else:
                     self._send_html(200, page)
-            elif path.startswith("/app/session/") and path.endswith("/share"):
-                filename = unquote(path[len("/app/session/"):-len("/share")])
-                if not _FILE_RE.match(filename):
-                    self._send_html(404, web_app.render_shell(
-                        "Not found", '<p class="empty">Unknown session.</p>'))
-                else:
-                    self._send_html(200, web_app.render_share(logs_dir, filename))
             elif path.startswith("/app/session/") and path.endswith("/lines"):
                 filename = unquote(path[len("/app/session/"):-len("/lines")])
                 if not _FILE_RE.match(filename):
@@ -596,7 +738,140 @@ class _Handler(BaseHTTPRequestHandler):
     # Helmet avatar mask PNGs (shared with the Pi dashboard + companion) — the
     # web avatar composites these in-browser via CSS masks + the profile tints.
     _APP_IMAGES = {"helmet.png", "helmet_visor.png", "helmet_trim.png",
-                   "logo-dark.png", "logo-light.png", "app-icon.png"}
+                   "logo-dark.png", "logo-light.png",
+                   "logo-dark-header.png", "logo-light-header.png",
+                   "app-icon.png"}
+
+    # Static file types the offline PWA is built from (build_pwa.py output).
+    _PWA_TYPES = {
+        ".html": "text/html; charset=utf-8",
+        ".js":   "text/javascript; charset=utf-8",
+        ".mjs":  "text/javascript; charset=utf-8",
+        ".css":  "text/css; charset=utf-8",
+        ".json": "application/json",
+        ".webmanifest": "application/manifest+json",
+        ".wasm": "application/wasm",
+        ".zip":  "application/zip",
+        ".png":  "image/png",
+        ".svg":  "image/svg+xml",
+        ".woff2": "font/woff2",
+        ".ttf":  "font/ttf",
+        ".map":  "application/json",
+        ".data": "application/octet-stream",
+        # The public cert, so iOS/Android offer to install it as a profile.
+        ".pem":  "application/x-x509-ca-cert",
+    }
+
+    def _setup_ok(self, token: str) -> bool:
+        """A setup session is live and `token` matches it (constant-time) and it
+        hasn't expired. Fail-closed: no active session → everything 404s."""
+        import hmac
+        import time
+        want = getattr(self.server, "setup_token", "") or ""
+        exp  = getattr(self.server, "setup_expiry", 0.0) or 0.0
+        if not want or time.time() > exp:
+            return False
+        return hmac.compare_digest(want, token or "")
+
+    def _serve_setup(self):
+        """Device-pairing setup wizard (over HTTP, since the phone can't do the
+        Pi's HTTPS before it trusts the cert) + the gated CA-cert download.
+
+        Both require the one-time token from the on-Pi QR AND an active setup
+        session; anything else 404s so the cert is never a standing endpoint."""
+        split = urlsplit(self.path)
+        token = (parse_qs(split.query).get("token") or [""])[0]
+        if not self._setup_ok(token):
+            self.send_response(404)
+            self.end_headers()
+            return
+        # Gated CA cert — MIME triggers the iOS "install profile" flow.
+        if split.path == "/setup/cert.pem":
+            ca = getattr(self.server, "ca_cert", "") or ""
+            try:
+                with open(ca, "rb") as f:
+                    data = f.read()
+            except OSError:
+                self.send_response(404)
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-x509-ca-cert")
+            self.send_header("Content-Disposition",
+                             'attachment; filename="ShfonicDash.pem"')
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        # The wizard page itself.
+        from core import config_store, web_app
+        api = getattr(self.server, "api_token", "") or ""
+        app_url  = config_store.pwa_url(config_store.load(), api)
+        cert_url = "/setup/cert.pem?token=" + token
+        body = web_app.render_setup_wizard(app_url, cert_url).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _serve_pwa(self):
+        """Serve the offline PWA tree (build_pwa.py's pwa/dist) from pwa_dir.
+
+        Public, same-origin with the Bearer API so the app can auto-pull
+        sessions without CORS. Path-traversal-safe; unknown roots 404.
+        """
+        pwa_dir = getattr(self.server, "pwa_dir", "") or ""
+        if not pwa_dir:
+            self.send_response(404)
+            self.end_headers()
+            return
+        rel = urlsplit(self.path).path[len("/pwa"):].lstrip("/")
+        if rel in ("", "/"):
+            rel = "index.html"
+        # The CA cert is never served from the public PWA tree — only through the
+        # gated /setup wizard. Refuse it here even if an old bundle still carries
+        # it (belt-and-braces after build_pwa stopped shipping it).
+        if os.path.basename(rel) == "cert.pem":
+            self.send_response(404)
+            self.end_headers()
+            return
+        base = os.path.realpath(pwa_dir)
+        target = os.path.realpath(os.path.join(base, rel))
+        # Contain within pwa_dir (no ../ escape).
+        if target != base and not target.startswith(base + os.sep):
+            self.send_response(403)
+            self.end_headers()
+            return
+        if not os.path.isfile(target):
+            self.send_response(404)
+            self.end_headers()
+            return
+        ctype = self._PWA_TYPES.get(os.path.splitext(target)[1].lower(),
+                                    "application/octet-stream")
+        try:
+            with open(target, "rb") as f:
+                data = f.read()
+        except OSError:
+            self.send_response(404)
+            self.end_headers()
+            return
+        # Auto-pair: inject the pairing token into the app shell so an installed
+        # Home-Screen app (which has its own storage, separate from Safari, and
+        # launches with no ?key= in the URL) is always paired for the same-origin
+        # data API — no QR needed. The token is only as exposed as the LAN itself.
+        if os.path.basename(target) == "index.html":
+            token = getattr(self.server, "api_token", "") or ""
+            inject = f"<script>window.PI_TOKEN={json.dumps(token)};</script>"
+            data = data.replace(b"<head>", b"<head>" + inject.encode(), 1)
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        # The service worker owns cache invalidation (build.json hash); let the
+        # HTTP layer revalidate so a rebuilt file is picked up on next load.
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        self.wfile.write(data)
 
     def _serve_app_image(self, name: str):
         if name not in self._APP_IMAGES:
@@ -781,12 +1056,68 @@ class LogServer:
     def __init__(self):
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
+        self._tls_server: ThreadingHTTPServer | None = None
+        self._tls_thread: threading.Thread | None = None
         self._ip    = ""
         self._port  = _PORT
+        self._tls_port = _TLS_PORT
         self._window_days = -1
         self._api_token   = ""
         self._tracks_dir  = ""
+        self._pwa_dir     = ""
+        self._certfile    = ""
+        self._keyfile     = ""
         self._web_enabled = True
+        # Device-pairing setup mode: the CA cert + setup wizard are reachable
+        # ONLY while a setup session is active (a one-time token from the on-Pi
+        # QR, short TTL). Outside it, both 404 — the cert is never a standing
+        # public endpoint.
+        self._ca_cert      = ""
+        self._setup_token  = ""
+        self._setup_expiry = 0.0
+
+    def _apply(self, attr: str, value) -> None:
+        """Push a setting onto whichever server instances are running."""
+        for srv in (self._server, self._tls_server):
+            if srv is not None:
+                setattr(srv, attr, value)
+
+    def set_pwa_dir(self, pwa_dir: str) -> None:
+        """Directory of the built offline PWA (build_pwa.py's pwa/dist) served
+        under /pwa/. Applies to running servers immediately."""
+        self._pwa_dir = pwa_dir or ""
+        self._apply("pwa_dir", self._pwa_dir)
+
+    def set_tls(self, certfile: str, keyfile: str) -> None:
+        """Self-signed cert/key for the HTTPS PWA server. Must be set before
+        start_secure()."""
+        self._certfile = certfile or ""
+        self._keyfile  = keyfile or ""
+
+    def set_setup_cert(self, ca_certfile: str) -> None:
+        """Path to the PUBLIC CA cert (certs/ca.pem) the phone must trust. Served
+        only through the gated /setup wizard, never as a standing endpoint."""
+        self._ca_cert = ca_certfile or ""
+        self._apply("ca_cert", self._ca_cert)
+
+    def start_setup(self, ttl: float = 600.0) -> str:
+        """Open a device-pairing setup session: mint a one-time token and make
+        the /setup wizard + cert download reachable for `ttl` seconds. Returns
+        the token (embed it in the on-Pi QR). Call end_setup() when the QR closes."""
+        import secrets
+        import time
+        self._setup_token  = secrets.token_hex(8)
+        self._setup_expiry = time.time() + ttl
+        self._apply("setup_token", self._setup_token)
+        self._apply("setup_expiry", self._setup_expiry)
+        return self._setup_token
+
+    def end_setup(self) -> None:
+        """Close the setup session immediately — /setup and the cert 404 again."""
+        self._setup_token  = ""
+        self._setup_expiry = 0.0
+        self._apply("setup_token", "")
+        self._apply("setup_expiry", 0.0)
 
     def set_web_enabled(self, enabled: bool) -> None:
         """Whether the browser web companion (/app) is served. False disables
@@ -817,28 +1148,96 @@ class LogServer:
         if self._server:
             self._server.api_token = self._api_token
 
-    def start(self, logs_dir: str, port: int = _PORT) -> None:
-        if self._server:
-            return
-        self._port = port
-        self._ip   = _lan_ip()
+    def _make_server(self, logs_dir: str, port: int) -> ThreadingHTTPServer:
         server             = ThreadingHTTPServer(("", port), _Handler)
         server.logs_dir    = logs_dir
         server.tracks_dir  = self._tracks_dir
         server.window_days = self._window_days
         server.api_token   = self._api_token
         server.web_enabled = self._web_enabled
+        server.pwa_dir     = self._pwa_dir
+        server.ca_cert     = self._ca_cert
+        server.setup_token = self._setup_token
+        server.setup_expiry = self._setup_expiry
         server.synced_lock = threading.Lock()
-        self._server       = server
-        self._thread    = threading.Thread(target=server.serve_forever, daemon=True)
+        return server
+
+    def start(self, logs_dir: str, port: int = _PORT) -> None:
+        if self._server:
+            return
+        self._port = port
+        self._ip   = _lan_ip()
+        self._server = self._make_server(logs_dir, port)
+        self._thread = threading.Thread(target=self._server.serve_forever,
+                                        daemon=True)
         self._thread.start()
+        # Bring up the HTTPS PWA origin alongside, if a cert + built PWA exist.
+        if self._certfile and self._pwa_dir:
+            self.start_secure(logs_dir)
+
+    def ensure_pwa_secure(self, logs_dir: str) -> bool:
+        """Pick up the built PWA + TLS cert from their default locations and
+        bring the HTTPS server up if it isn't already. Lets the companion QR
+        start HTTPS *without a dashboard restart* once setup_offline.py has
+        produced the cert (the cert may not have existed at dashboard launch,
+        when main._configure_pwa first ran). Returns True if HTTPS is up."""
+        root = os.path.join(os.path.dirname(__file__), "..", "..")
+        pwa  = os.path.join(root, "pwa", "dist")
+        cert = os.path.join(root, "certs", "server.pem")
+        key  = os.path.join(root, "certs", "server.key")
+        if os.path.isdir(pwa):
+            self.set_pwa_dir(pwa)
+        if os.path.isfile(cert) and os.path.isfile(key):
+            self.set_tls(cert, key)
+        if (self._server and self._certfile and self._pwa_dir
+                and not self._tls_server):
+            return self.start_secure(logs_dir)
+        return self._tls_server is not None
+
+    def reload_secure(self, logs_dir: str) -> bool:
+        """Restart the HTTPS server so it presents a freshly regenerated cert
+        (the running server holds the old cert in memory). Used after the in-app
+        setup rebuilds the cert. Returns True if HTTPS is up afterwards."""
+        if self._tls_server is not None:
+            self._tls_server.shutdown()
+            self._tls_server = None
+            self._tls_thread = None
+        return self.ensure_pwa_secure(logs_dir)
+
+    def start_secure(self, logs_dir: str, port: int = _TLS_PORT) -> bool:
+        """Start the HTTPS PWA server alongside the plain HTTP one, using the
+        self-signed cert from set_tls(). Returns True if it came up. The offline
+        PWA needs this origin; the Pythonista sync keeps using plain HTTP."""
+        if self._tls_server:
+            return True
+        if not (self._certfile and self._keyfile
+                and os.path.isfile(self._certfile)
+                and os.path.isfile(self._keyfile)):
+            return False
+        try:
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.load_cert_chain(self._certfile, self._keyfile)
+            server = self._make_server(logs_dir, port)
+            server.socket = ctx.wrap_socket(server.socket, server_side=True)
+            self._tls_port   = port
+            self._tls_server = server
+            self._tls_thread = threading.Thread(target=server.serve_forever,
+                                                daemon=True)
+            self._tls_thread.start()
+            return True
+        except (OSError, ssl.SSLError) as e:
+            import logging
+            logging.getLogger("log_server").warning(f"HTTPS server failed: {e}")
+            self._tls_server = None
+            return False
 
     def stop(self) -> None:
-        if self._server:
-            self._server.shutdown()
-            self._server = None
-            self._thread = None
-            self._ip     = ""
+        for srv in (self._server, self._tls_server):
+            if srv is not None:
+                srv.shutdown()
+        self._server = self._tls_server = None
+        self._thread = self._tls_thread = None
+        self._ip     = ""
 
     @property
     def running(self) -> bool:
@@ -848,3 +1247,8 @@ class LogServer:
     def url(self) -> str:
         """Returns 'IP:PORT' when running, empty string otherwise."""
         return f"{self._ip}:{self._port}" if self._server else ""
+
+    @property
+    def secure_url(self) -> str:
+        """'IP:TLS_PORT' when the HTTPS PWA server is running, else ''."""
+        return f"{self._ip}:{self._tls_port}" if self._tls_server else ""

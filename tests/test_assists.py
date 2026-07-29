@@ -2,7 +2,7 @@
 Tests for sessionlog.assists — Race Engineer Notes for racing line / TC /
 ABS / gearbox assist usage, derived from the per-lap `assist_*` fields.
 
-Shared test: lives canonically in ShfonicDash/tests/ and is copied
+Shared test: lives canonically in SimRacingTelemetry/tests/ and is copied
 into the companion repo by sync_shared.py.
 """
 

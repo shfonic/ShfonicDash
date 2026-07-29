@@ -11,6 +11,40 @@ history remains in git.
 
 ---
 
+## [0.95.0] — Offline web companion (installable PWA) + full parity (2026-07-29)
+
+A themed milestone condensing the **v0.74 → 0.95** web-companion arc — the big
+one is that the browser companion became a **real app that works without the Pi
+running**.
+
+- **Installable, offline PWA.** The same page engine now runs entirely in the
+  browser under Pyodide, so you can add Shfonic Dash to your phone's Home Screen
+  and review your whole archive **offline** — on the sofa, on a train, anywhere
+  away from the car. It's still the *same* renderer as the on-device screens, so
+  every grade, lap and note matches exactly. Served by your Shfonic Dash itself
+  (no internet, no cloud); the session archive syncs to the device when the two
+  are on the same network.
+- **One-scan device setup.** A QR on the game menu opens a guided setup wizard
+  that walks a new phone or tablet through trusting the device and installing the
+  app over HTTPS. The security certificate is only downloadable **while that QR
+  is on screen** (a one-time code), and adding more devices later just works —
+  they all trust the same long-lived certificate.
+- **Full companion parity.** The browser app now mirrors the iOS companion
+  end-to-end: a **driver-profile home hub** (overall rating, form trend, career
+  stats, a rotating **"Today's insight"** that changes each visit), an editable
+  profile with a live helmet avatar, **Sessions / Games / Favourites** browsing,
+  the records-style drill-down, trophies with how-to-earn detail, the racing
+  journal, the circuit-map and session-line viewers, and a one-tap **Share**
+  coaching brief.
+- **Two-way sync — deletions included.** Track-map and profile edits made offline
+  push back when you reconnect, and a session **deleted on your Shfonic Dash now
+  disappears from the installed app** on the next sync (sessions you imported
+  directly into the app are kept). Paginated session lists (20 per page) keep a
+  large archive fast to scroll.
+- **Polish.** A cropped, theme-aware logo and tightened home layout; ACC/AC
+  screenshot import continues to flow into every view via the upload path; the
+  "favourite car" profile stat is now honestly labelled **"most-driven car"**.
+
 ## [0.73.2] — Web companion shows the real circuit name (2026-07-23)
 
 The browser companion's session detail header now shows the proper circuit

@@ -1,6 +1,6 @@
 """Shared tests for sessionlog.goals — the pre-session "NEXT GOAL" engine.
 
-Run in both the ShfonicDash repo and (via sync_shared.py) the
+Run in both the SimRacingTelemetry repo and (via sync_shared.py) the
 companion app.
 """
 import pytest

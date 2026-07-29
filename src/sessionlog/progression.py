@@ -1,6 +1,6 @@
 """
 Shfonic Dash sessionlog — within-session progression (shared library;
-canonical home is ShfonicDash/src/sessionlog/, vendored into the
+canonical home is SimRacingTelemetry/src/sessionlog/, vendored into the
 companion app by sync_shared.py — see the package docstring).
 
 Every other coaching signal (grading, focus verdict, most of the Race

@@ -1,6 +1,6 @@
 """
 Shfonic Dash sessionlog — driver debrief (shared library; canonical home
-is ShfonicDash/src/sessionlog/, vendored into the companion app by
+is SimRacingTelemetry/src/sessionlog/, vendored into the companion app by
 sync_shared.py — see the package docstring).
 
 The post-session debrief is the short exchange a race engineer has with a

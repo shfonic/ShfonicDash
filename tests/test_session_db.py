@@ -2,7 +2,7 @@
 Tests for sessionlog.records — the SQLite index over a session-CSV
 directory (the companion's session_db).
 
-Shared test: lives canonically in ShfonicDash/tests/ and is copied
+Shared test: lives canonically in SimRacingTelemetry/tests/ and is copied
 into the companion repo by sync_shared.py.
 
 Each test points the module's CACHE_DIR / DB_PATH at a tmp directory via

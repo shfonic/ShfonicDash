@@ -135,18 +135,21 @@ session types:
   track. The Xbox headset can pair to the console and the Pi at once, making this
   practical.
 
-### Web companion
+### Web companion ✅ + offline PWA ✅
 
-The Pi already serves a mobile browser companion over the local network — scan a
-QR code and get a driver profile, session browser, records drill-down, detailed
-session view, driven-line-vs-racing-line maps and a zoomable line viewer, no
-install required. Remaining work:
+The Pi serves a mobile browser companion over the local network — scan a QR code
+and get a driver-profile hub, session browser, records drill-down, detailed
+session view, driven-line-vs-racing-line maps and a zoomable line viewer,
+trophies, journal and a shareable coaching brief, no install required.
 
-- Journal and trophies galleries in the browser.
-- Answering debrief questions from the browser.
+As of the 0.95 milestone it also installs as an **offline app**: the same page
+engine runs in the browser under Pyodide, so the whole archive is reviewable with
+the Pi off. A guided QR setup handles device pairing over HTTPS, and two-way sync
+keeps the device current (including propagating sessions deleted on the Pi).
+
+Remaining threads:
 - A pre-session goal card in the records drill-down.
-- A longer-term path toward one shared engine behind every host (Pi, phone,
-  static web).
+- Delete-from-phone (currently deletions originate only on the Pi and flow out).
 
 ---
 

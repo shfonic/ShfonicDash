@@ -1,6 +1,6 @@
 """
 Shfonic Dash sessionlog — driving journal (shared library; canonical home
-is ShfonicDash/src/sessionlog/, vendored into the companion app by
+is SimRacingTelemetry/src/sessionlog/, vendored into the companion app by
 sync_shared.py — see the package docstring).
 
 Writes the session's STORY, not a report: the biggest thing that happened

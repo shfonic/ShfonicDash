@@ -1,6 +1,6 @@
 """Shared tests for sessionlog.achievements — career badges.
 
-Run in both the ShfonicDash repo and (via sync_shared.py) the
+Run in both the SimRacingTelemetry repo and (via sync_shared.py) the
 companion app.
 """
 from datetime import datetime, timedelta

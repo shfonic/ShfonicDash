@@ -4,7 +4,7 @@ The journal is story-driven: the session's biggest story (PB / race /
 tough / consistency / steady) shapes the entry, debrief answers are
 woven in, and letter grades never appear.
 
-Run in both the ShfonicDash repo and (via sync_shared.py) the
+Run in both the SimRacingTelemetry repo and (via sync_shared.py) the
 companion app.
 """
 import re

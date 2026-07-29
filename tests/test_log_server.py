@@ -91,6 +91,27 @@ class TestAuthAndUpload:
         assert status == 200
         assert "sessions" in json.loads(body)
 
+    def test_index_survives_one_corrupt_file(self, server, monkeypatch):
+        # One unreadable CSV must not truncate the index — the PWA's
+        # delete-reconcile trusts ?all=1 as the complete archive, so a short
+        # list would make it delete good offline sessions.
+        base, logs = server
+        good = "session_20260707_2000_race.csv"
+        bad = "session_20260707_2100_race.csv"
+        for fn in (good, bad):
+            with open(f"{logs}/{fn}", "wb") as f:
+                f.write(self.CSV)
+        import core.log_server as ls
+        real = ls._session_meta
+        monkeypatch.setattr(ls, "_session_meta",
+                            lambda d, fn: (_ for _ in ()).throw(ValueError("x"))
+                            if fn == bad else real(d, fn))
+        status, body = self._request(f"{base}/index.json", token=self.TOKEN)
+        assert status == 200
+        names = [s["filename"] for s in json.loads(body)["sessions"]]
+        assert good in names           # the good one survived
+        assert bad not in names        # the corrupt one was skipped, not fatal
+
     def test_token_is_case_insensitive(self, server):
         base, _ = server
         status, _ = self._request(f"{base}/index.json", token="a1b2c3d4")
@@ -524,3 +545,77 @@ class TestWebCompanion:
             assert False, "cookie should not authorise the JSON API"
         except urllib.error.HTTPError as e:
             assert e.code == 401
+
+
+class TestSetupWizard:
+    """The device-pairing setup wizard + gated CA-cert download: reachable only
+    while a setup session is active (one-time token), otherwise 404. Verifies the
+    cert is never a standing public endpoint."""
+
+    @pytest.fixture
+    def server(self, tmp_path):
+        ca = tmp_path / "ca.pem"
+        ca.write_bytes(b"-----BEGIN CERTIFICATE-----\nFAKECA\n-----END CERTIFICATE-----\n")
+        ls = LogServer()
+        ls.set_token("A1B2C3D4")
+        ls.set_setup_cert(str(ca))
+        ls.start(str(tmp_path), port=0)
+        port = ls._server.server_address[1]
+        yield f"http://127.0.0.1:{port}", ls, ca.read_bytes()
+        ls.stop()
+
+    def _get(self, url):
+        try:
+            with urllib.request.urlopen(url, timeout=5) as r:
+                return r.status, r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.read()
+
+    def test_setup_404_when_inactive(self, server):
+        base, ls, _ = server
+        assert self._get(f"{base}/setup")[0] == 404
+        assert self._get(f"{base}/setup?token=whatever")[0] == 404
+        assert self._get(f"{base}/setup/cert.pem?token=whatever")[0] == 404
+
+    def test_wizard_and_cert_while_active(self, server):
+        base, ls, ca_bytes = server
+        token = ls.start_setup()
+        try:
+            status, body = self._get(f"{base}/setup?token={token}")
+            assert status == 200
+            assert b"Set up your companion" in body
+            status, body = self._get(f"{base}/setup/cert.pem?token={token}")
+            assert status == 200 and body == ca_bytes
+        finally:
+            ls.end_setup()
+
+    def test_wrong_token_404(self, server):
+        base, ls, _ = server
+        ls.start_setup()
+        try:
+            assert self._get(f"{base}/setup?token=deadbeef")[0] == 404
+            assert self._get(f"{base}/setup/cert.pem?token=deadbeef")[0] == 404
+        finally:
+            ls.end_setup()
+
+    def test_404_again_after_end(self, server):
+        base, ls, _ = server
+        token = ls.start_setup()
+        ls.end_setup()
+        assert self._get(f"{base}/setup?token={token}")[0] == 404
+        assert self._get(f"{base}/setup/cert.pem?token={token}")[0] == 404
+
+    def test_expired_token_404(self, server):
+        base, ls, _ = server
+        token = ls.start_setup(ttl=-1)          # already expired
+        try:
+            assert self._get(f"{base}/setup?token={token}")[0] == 404
+        finally:
+            ls.end_setup()
+
+    def test_public_pwa_cert_is_blocked(self, server, tmp_path):
+        base, ls, _ = server
+        # Even if an old bundle left a cert.pem in the PWA tree, it must 404.
+        (tmp_path / "cert.pem").write_bytes(b"x")
+        ls.set_pwa_dir(str(tmp_path))
+        assert self._get(f"{base}/pwa/cert.pem")[0] == 404

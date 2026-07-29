@@ -2,7 +2,7 @@
 Tests for sessionlog.trackmap — locating a lap-distance against a track
 map's labelled `sections`.
 
-Shared test: lives canonically in ShfonicDash/tests/ and is copied
+Shared test: lives canonically in SimRacingTelemetry/tests/ and is copied
 into the companion repo by sync_shared.py.
 """
 

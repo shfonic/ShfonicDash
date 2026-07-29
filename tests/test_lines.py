@@ -3,7 +3,7 @@ Tests for sessionlog.lines — racing-line adherence from the P-row offset
 profiles: corner-zone adherence, the on_the_line achievement's session facts,
 off-line Race Engineer Notes, and player-vs-racing mini-map geometry.
 
-Shared test: lives canonically in ShfonicDash/tests/ and is copied
+Shared test: lives canonically in SimRacingTelemetry/tests/ and is copied
 into the companion repo by sync_shared.py.
 """
 
@@ -175,6 +175,66 @@ def test_export_none_without_map_or_line():
     assert lines.session_line_export(sess, None) is None
     # A map with no racing line has nothing to draw against.
     assert lines.session_line_export(sess, {'lines': {}}) is None
+
+
+def _lap_wp(num, path, time=90.0, invalid=False, offsets=None):
+    return {'num': num, 'time': time, 'invalid': invalid,
+            'line_offsets': offsets, 'world_path': path}
+
+
+def test_export_raw_path_without_map():
+    """A session with raw driven paths (W rows) exports even with no track map —
+    the line draws on its own and a map dropped on later lines up."""
+    path = [[10.0, 0.0], [0.0, 10.0], [-10.0, 0.0], [0.0, -10.0]]
+    sess = {'car_class': 'formula1', 'session_type': 'practice',
+            'laps': [_lap_wp(1, path)]}
+    out = lines.session_line_export(sess, None)
+    assert out is not None
+    assert out['track'] is None               # no map, but still drawable
+    assert out['events'] == []                # events need map geometry
+    assert out['laps'][0]['path'] == path
+    assert out['laps'][0]['offsets'] is None
+    assert out['best_num'] == 1
+
+
+def test_export_drops_offsets_when_path_present():
+    """When a lap carries a raw path the viewer draws that and never touches the
+    offsets, so the export drops them to keep the payload small (the offset
+    profile is still on the parsed session for coaching)."""
+    path = [[p[0], p[1]] for p in RACING]
+    sess = {'car_class': 'formula1',
+            'laps': [_lap_wp(1, path, offsets=_flat(0.3))]}
+    out = lines.session_line_export(sess, TRACK_MAP)
+    assert out['track'] is TRACK_MAP
+    assert out['laps'][0]['path'] == path
+    assert out['laps'][0]['offsets'] is None       # dropped — path supersedes it
+
+
+def test_export_keeps_offsets_when_no_path():
+    """A lap with only an offset profile (older session, no W row) still carries
+    the offsets so the viewer can reconstruct the line."""
+    sess = {'car_class': 'formula1', 'laps': [_lap(1, _flat(0.3))]}
+    out = lines.session_line_export(sess, TRACK_MAP)
+    assert out['laps'][0]['path'] is None
+    assert out['laps'][0]['offsets'] == _flat(0.3)
+
+
+def test_export_none_without_map_line_or_path():
+    # No map, no racing line, and no raw path → nothing to draw.
+    sess = {'laps': [{'num': 1, 'time': 90.0, 'invalid': False}],
+            'car_class': 'formula1'}
+    assert lines.session_line_export(sess, None) is None
+
+
+def test_best_world_path_picks_fastest_clean():
+    slow = [[1.0, 1.0], [2.0, 2.0]]
+    fast = [[9.0, 9.0], [8.0, 8.0]]
+    sess = {'car_class': 'formula1', 'laps': [
+        _lap_wp(1, slow, time=95.0),
+        _lap_wp(2, fast, time=90.0),
+        _lap_wp(3, [[0.0, 0.0]], time=88.0, invalid=True)]}
+    assert lines.best_world_path(sess) == fast
+    assert lines.best_world_path({'laps': []}) is None
 
 
 def test_export_race_map_without_profiles():

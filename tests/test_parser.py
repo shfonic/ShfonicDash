@@ -1,7 +1,7 @@
 """
 Tests for sessionlog.parser — the session-log CSV parser.
 
-Shared test: lives canonically in ShfonicDash/tests/ and is copied
+Shared test: lives canonically in SimRacingTelemetry/tests/ and is copied
 into the companion repo by sync_shared.py.
 
 Fixtures are small inline CSVs plus a checked-in sample session (found in
@@ -1096,6 +1096,23 @@ def test_p_rows_attach_offsets_in_metres():
     assert s["laps"][0]["line_offsets"] == [0.5, -0.3, 1.2, 0.0, -0.8]
     assert s["laps"][1]["line_offsets"] == [0.2, -0.1, 0.4, 0.0, -0.2]
     assert s["line_ref"] == "3"
+
+
+def test_w_rows_attach_world_path_in_metres():
+    csv = "\n".join([
+        "S,version,1", "S,game,f1_25", "S,session_type,practice",
+        "S,car_class,formula1", "S,track,Ring",
+        "S,started_at,2026-07-11T10:00:00", _LINE_HEADER,
+        "L,1,90.0,,,,,,,,,,,,,0,0",
+        "W,1,100,-50,200,-60,-300,70",   # (x,z) decimetre pairs
+    ]) + "\n"
+    s = parse(csv, "session_20260711_1000_practice.csv")
+    assert s["laps"][0]["world_path"] == [(10.0, -5.0), (20.0, -6.0), (-30.0, 7.0)]
+
+
+def test_laps_without_w_rows_have_none_world_path():
+    s = parse(_line_csv(), "session_20260711_1000_hotlap.csv")
+    assert s["laps"][0].get("world_path") is None
 
 
 def test_laps_without_p_rows_have_none_offsets():

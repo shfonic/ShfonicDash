@@ -155,6 +155,14 @@ Every page is rendered from the same recorded session CSVs and the shared
 an authenticated pairing code and runs only while the menu is open by default
 (configurable to always-on in settings).
 
+**Install it for offline use.** Scan the QR from the game menu to run a guided
+one-time setup, then **Add to Home Screen** — the companion installs as a
+standalone app that runs the *same* analysis engine entirely in your browser
+(via Pyodide), so you can review your whole archive **offline**, away from the
+car. Your Shfonic Dash serves it directly (no internet, no cloud); new sessions
+and track maps sync to the device whenever the two are on the same network, and
+sessions you delete on the Dash disappear from the app on the next sync.
+
 ### Other Features
 
 | Feature | Status | Notes |

@@ -2,7 +2,7 @@
 Tests for sessionlog.progression — within-session progression facts and
 notes.
 
-Shared test: lives canonically in ShfonicDash/tests/ and is copied
+Shared test: lives canonically in SimRacingTelemetry/tests/ and is copied
 into the companion repo by sync_shared.py.
 """
 

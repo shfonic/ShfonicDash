@@ -1,6 +1,6 @@
 """
 Shfonic Dash sessionlog — pace facts + Race Engineer Notes (shared library;
-canonical home is ShfonicDash/src/sessionlog/, vendored into the
+canonical home is SimRacingTelemetry/src/sessionlog/, vendored into the
 companion app by sync_shared.py — see the package docstring).
 
 The Race Engineer Notes engine, extracted from the companion's dashboard.py:
