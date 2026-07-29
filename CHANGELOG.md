@@ -11,6 +11,18 @@ history remains in git.
 
 ---
 
+## [0.96.0] — Offline app is now zero-setup: just run it (2026-07-29)
+
+The offline companion now comes up entirely on its own — no setup script, no
+button, no internet needed. The **Pyodide runtime ships with the app**
+(committed, ~15 MB) instead of being downloaded on demand, so a fresh install
+serves the installable offline app immediately and fully offline. The **HTTPS
+certificate now auto-creates on first run** (local CA + leaf, via the openssl
+CLI — no extra dependency), where before it only auto-renewed an existing one.
+Together with the build step that already runs itself when out of date, that
+means the former vendor → cert → build setup all happens automatically the first
+time you launch. The in-app SET UP button remains as an optional manual rebuild.
+
 ## [0.95.0] — Offline web companion (installable PWA) + full parity (2026-07-29)
 
 A themed milestone condensing the **v0.74 → 0.95** web-companion arc — the big

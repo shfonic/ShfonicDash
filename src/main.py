@@ -57,21 +57,10 @@ def _server_cert_status():
         return None, None
 
 
-def _ensure_server_cert():
-    """Auto-renew the short-lived HTTPS server cert when it is missing, within 30
-    days of expiry, OR issued for more than iOS's 398-day server-cert limit (an
-    old over-long cert from before this rule — iOS rejects it as "not valid").
-    The Pi holds the CA key, so it re-signs the leaf itself, REUSING the CA, so
-    trusted phones never need to re-install anything."""
+def _run_gen_cert():
+    """(Re)generate the CA + HTTPS leaf via tools/gen_cert.py (openssl CLI — no
+    pip dep). Detects this machine's hostname + LAN IP. Best-effort."""
     from core import config_store
-    ca = os.path.join(_ROOT_DIR, "certs", "ca.pem")
-    if not os.path.isfile(ca):
-        return                                    # not set up yet
-    days_left, total = _server_cert_status()
-    ok = (days_left is not None and days_left > 30
-          and total is not None and total <= 398)
-    if ok:
-        return                                    # still valid + iOS-compliant
     import subprocess
     host = config_store.pwa_host(config_store.load())
     args = [sys.executable, os.path.join(_ROOT_DIR, "tools", "gen_cert.py"),
@@ -83,6 +72,26 @@ def _ensure_server_cert():
         subprocess.run(args, capture_output=True, timeout=60)
     except Exception:
         pass
+
+
+def _ensure_server_cert():
+    """Keep the HTTPS server cert ready with zero manual setup. On first run the
+    local CA + leaf are created automatically (openssl ships on the Pi/macOS);
+    afterwards the short-lived leaf is auto-renewed when it is missing, within 30
+    days of expiry, OR issued for more than iOS's 398-day server-cert limit (an
+    old over-long cert from before this rule — iOS rejects it as "not valid").
+    The Pi holds the CA key, so it re-signs the leaf itself, REUSING the CA, so
+    trusted phones never need to re-install anything."""
+    ca = os.path.join(_ROOT_DIR, "certs", "ca.pem")
+    if not os.path.isfile(ca):
+        _run_gen_cert()                           # first run — create CA + leaf
+        return
+    days_left, total = _server_cert_status()
+    ok = (days_left is not None and days_left > 30
+          and total is not None and total <= 398)
+    if ok:
+        return                                    # still valid + iOS-compliant
+    _run_gen_cert()                               # renew the leaf (CA reused)
 
 
 def _app_version() -> str:
@@ -97,13 +106,14 @@ def _app_version() -> str:
 
 def _ensure_pwa_built():
     """Auto-rebuild the offline PWA when it's missing or stale (built at a
-    different app version), so `git pull` + restart is all that's needed — no
-    manual build_pwa.py. Skipped until Pyodide has been vendored once
-    (setup_offline.py / the in-app SET UP button)."""
+    different app version), so just running the app (or `git pull` + restart) is
+    all that's needed — no manual build_pwa.py. The Pyodide runtime ships with
+    the repo (pwa/vendor/pyodide/), so this normally runs on the very first
+    launch; the guard below only trips on a stripped/partial checkout."""
     import json
     vendor = os.path.join(_ROOT_DIR, "pwa", "vendor", "pyodide", "pyodide.js")
     if not os.path.isfile(vendor):
-        return                                    # not set up yet
+        return                                    # runtime absent (partial checkout)
     bj = os.path.join(_PWA_DIR, "build.json")
     built = None
     if os.path.isfile(bj):

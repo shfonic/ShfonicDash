@@ -42,5 +42,6 @@ pwa/dist/
 
 # Self-signed TLS cert for the offline-PWA HTTPS server (local only)
 certs/
-# Vendored Pyodide runtime (fetched by tools/vendor_pyodide.py)
-pwa/vendor/
+# NOTE: the vendored Pyodide runtime (pwa/vendor/pyodide/) is deliberately
+# COMMITTED so the offline PWA works from a fresh clone with zero setup and no
+# internet — see build_pwa.py / tools/vendor_pyodide.py.
