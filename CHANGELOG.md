@@ -11,6 +11,15 @@ history remains in git.
 
 ---
 
+## [0.96.1] — Offline app now refreshes edited sessions (2026-07-29)
+
+The offline app's sync treated sessions as fixed once on the device, so a
+session **edited in place** on your Shfonic Dash — an OCR-corrected ACC import,
+or a lap toggled valid/invalid — never updated on the phone (new sessions and
+deletions already synced fine). The session index now includes a content
+fingerprint, and sync re-pulls a session whenever the Dash's copy differs from
+the one on the device, so corrections show up on the next sync.
+
 ## [0.96.0] — Offline app is now zero-setup: just run it (2026-07-29)
 
 The offline companion now comes up entirely on its own — no setup script, no

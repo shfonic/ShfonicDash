@@ -91,6 +91,23 @@ class TestAuthAndUpload:
         assert status == 200
         assert "sessions" in json.loads(body)
 
+    def test_index_hash_changes_when_session_edited(self, server):
+        # The offline app re-pulls a session only when the index hash differs,
+        # so an edit-in-place (same filename) must change the reported hash.
+        base, _ = server
+        fname = "session_20260707_2000_practice.csv"
+        self._request(f"{base}/{fname}", token=self.TOKEN, method="PUT",
+                      body=self.CSV)
+        idx1 = json.loads(self._request(f"{base}/index.json", token=self.TOKEN)[1])
+        h1 = {s["filename"]: s.get("hash") for s in idx1["sessions"]}[fname]
+        assert h1                                   # a hash is present
+        # Edit the session (add a lap) and re-upload under the same name.
+        self._request(f"{base}/{fname}", token=self.TOKEN, method="PUT",
+                      body=self.CSV + b"L,2,87.9\n")
+        idx2 = json.loads(self._request(f"{base}/index.json", token=self.TOKEN)[1])
+        h2 = {s["filename"]: s.get("hash") for s in idx2["sessions"]}[fname]
+        assert h2 and h2 != h1                      # hash tracked the edit
+
     def test_index_survives_one_corrupt_file(self, server, monkeypatch):
         # One unreadable CSV must not truncate the index — the PWA's
         # delete-reconcile trusts ?all=1 as the complete archive, so a short

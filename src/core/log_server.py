@@ -137,9 +137,20 @@ def _session_meta(logs_dir: str, filename: str) -> dict | None:
     except Exception:
         pass
 
+    # Content hash so the offline app can tell when a session was edited in
+    # place (e.g. an OCR-corrected ACC import, a lap toggled valid/invalid) and
+    # re-pull it — the file keeps its name, so a name check alone never would.
+    file_hash = ""
+    try:
+        with open(path, "rb") as f:
+            file_hash = hashlib.sha256(f.read()).hexdigest()[:16]
+    except OSError:
+        pass
+
     return {
         "filename":     filename,
         "url":          f"/{filename}",
+        "hash":         file_hash,
         "version":      int(meta.get("version", 0)),
         "session_type": meta.get("session_type", session_type_fallback),
         "session_subtype": meta.get("session_subtype", ""),

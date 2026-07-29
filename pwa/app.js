@@ -59,6 +59,20 @@ async function opfsDelete(dirHandle, name) {
   try { await dirHandle.removeEntry(name); } catch (e) {}
 }
 
+// sha256 (first 16 hex) of a stored file's bytes, matching the Pi's
+// _session_meta hash, so sync can tell an edited-in-place session from an
+// unchanged one. null if absent or crypto is unavailable (insecure context).
+async function opfsHash(dirHandle, name) {
+  try {
+    if (!(crypto && crypto.subtle)) return null;
+    const fh = await dirHandle.getFileHandle(name);
+    const buf = await (await fh.getFile()).arrayBuffer();
+    const dig = await crypto.subtle.digest("SHA-256", buf);
+    return [...new Uint8Array(dig)].map((b) => b.toString(16).padStart(2, "0"))
+      .join("").slice(0, 16);
+  } catch (e) { return null; }
+}
+
 /* ── Pyodide boot ─────────────────────────────────────────────────────── */
 
 async function loadBundle() {
@@ -491,7 +505,7 @@ async function syncFromPi(auto) {
   const cancel = $("cancelsync");
   if (!auto && cancel) { cancel.style.display = "block"; cancel.onclick = () => syncCtrl.abort(); }
   if (!auto) { say("On the radio to the pit wall…"); boot.classList.remove("hide"); }
-  let added = 0, removed = 0;
+  let added = 0, removed = 0, updated = 0;
   try {
     await pushDirty();          // push local changes first (last-write-wins)
     const logsDir = await opfsDir("logs");
@@ -503,11 +517,19 @@ async function syncFromPi(auto) {
     const idx = await (await pull("/index.json?all=1")).json();
     const piNow = new Set((idx.sessions || []).map((s) => s.filename));
     for (const s of (idx.sessions || [])) {
-      if (haveLogs.has(s.filename)) continue;
+      const have = haveLogs.has(s.filename);
+      if (have) {
+        // Already have it — re-pull only if the Pi's copy was edited in place
+        // (OCR fix, lap toggled valid/invalid). Compare content hashes; if the
+        // Pi gave none or crypto is unavailable, keep the old skip behaviour.
+        if (!s.hash) continue;
+        const local = await opfsHash(logsDir, s.filename);
+        if (local === null || local === s.hash) continue;
+      }
       const csv = await (await pull("/" + s.filename)).text();
       await opfsWrite(logsDir, s.filename, csv);
       pyodide.FS.writeFile(`${LOGS}/${s.filename}`, csv);
-      added++;
+      if (have) updated++; else added++;
     }
 
     // Reconcile deletions: a session removed on the Pi (history browser → trash)
@@ -565,6 +587,7 @@ config_store.set_profile(config_store.load(), json.loads(prof_json))
     localStorage.setItem("last_sync", Date.now());
     updateFooter();
     if (removed) console.info(`sync: removed ${removed} session(s) deleted on the Pi`);
+    if (updated) console.info(`sync: refreshed ${updated} edited session(s)`);
     if (auto) { render(currentFromHash()); }
     else { boot.classList.add("hide"); navigate("/app/sessions"); }
   } catch (e) {
