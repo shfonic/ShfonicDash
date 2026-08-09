@@ -11,6 +11,7 @@ JSON schema
 
     {
         "name": "My Dashboard",
+        "skin": "bosch",
         "background": [14, 18, 16],
         "widgets": [
             {
@@ -37,12 +38,40 @@ Reserved keys inside each widget object:
 Any additional keys are forwarded as keyword arguments to the widget
 constructor, so widget-specific options (e.g. ``unit``, ``count``) live
 naturally in the config.
+
+Top-level keys:
+    ``name``        display name.
+    ``skin``        optional id from ``dashboard.widgets.skins`` — the car's
+                    visual identity (palette, typography, panel shape). A
+                    skinned dashboard renders in that skin rather than the
+                    driver's global theme; omit it to follow the theme.
+    ``background``  optional explicit page fill, overriding the skin/theme.
+    ``groups``      optional ``[{x, y, width, height, cut?, radius?}, …]`` soft
+                    containers drawn *behind* the widgets. Use these instead of
+                    per-widget panels when a layout should read as a few
+                    connected regions rather than a grid of boxes — a dozen
+                    widgets means a dozen panels however faint each one is.
+                    Pair with a skin whose ``PANEL_STYLE`` is ``none``.
+                    ``cut`` chamfers the corners — one number for all four, or
+                    ``[tl, tr, br, bl]`` — which is what stops a region reading
+                    as a rectangle; ``radius`` rounds them instead.
+                    ``fill: false`` outlines the region rather than filling it —
+                    on a true-black ground a lighter region is the one thing
+                    that reads as a "panel".
+                    ``edges`` restricts the outline to named sides
+                    (``["top"]``) — a region crowded by its neighbour drops the
+                    side that faces it rather than being nudged away.
+    ``widgets``     the widget list.
 """
 
 import json
 import os
 
+import pygame
+
 from dashboard.base import Dashboard
+from dashboard.widgets import design_system as DS
+from dashboard.widgets import fonts, skins
 from dashboard.widgets.registry import REGISTRY
 
 
@@ -80,8 +109,9 @@ class ConfigDashboard(Dashboard):
 
     def __init__(self, config_path: str, width: int, height: int):
         super().__init__(width, height)
-        from dashboard.widgets.design_system import BG
-        self._bg      = BG
+        self._bg      = None      # None → the skin's / theme's BG at render time
+        self._skin    = None
+        self._groups  = []
         self._widgets = []
         self._load(config_path)
 
@@ -93,6 +123,26 @@ class ConfigDashboard(Dashboard):
         if bg:
             self._bg = tuple(int(c) for c in bg)
 
+        self._groups = [
+            (pygame.Rect(int(g['x']), int(g['y']),
+                         int(g['width']), int(g['height'])),
+             g.get('radius'), g.get('cut'), g.get('fill', True),
+             g.get('edges'))
+            for g in cfg.get('groups', [])
+        ]
+
+        # A skin's font family must be in place *before* the widgets are
+        # built — each one loads its fonts in its constructor and keeps them.
+        # Reset afterwards so the next dashboard (a bespoke one, or an
+        # unskinned config) constructs in the house family.
+        self._skin = cfg.get('skin')
+        fonts.set_family(skins.font_family(self._skin))
+        try:
+            self._build_widgets(cfg, path)
+        finally:
+            fonts.set_family(fonts.DEFAULT_FAMILY)
+
+    def _build_widgets(self, cfg: dict, path: str) -> None:
         for entry in cfg.get('widgets', []):
             entry  = dict(entry)                      # don't mutate the parsed dict
             wtype  = entry.pop('type')
@@ -133,9 +183,14 @@ class ConfigDashboard(Dashboard):
             w.update(data)
 
     def render(self, surface) -> None:
-        surface.fill(self._bg)
-        for w in self._widgets:
-            w.draw(surface)
+        with skins.applied(self._skin):
+            surface.fill(self._bg if self._bg is not None else DS.BG)
+            # Groups sit behind everything — they are the container, and the
+            # widgets inside them draw frameless.
+            for rect, radius, cut, fill, edges in self._groups:
+                DS.draw_group(surface, rect, radius, cut, fill, edges)
+            for w in self._widgets:
+                w.draw(surface)
 
     def set_session(self, session) -> None:
         for w in self._widgets:

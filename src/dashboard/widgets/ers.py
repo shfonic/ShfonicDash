@@ -16,8 +16,13 @@ class ERSWidget(Widget):
         [ DEPLOY chip ]  [ BOOST chip ]
     """
 
-    def __init__(self, x: int, y: int, width: int, height: int):
+    def __init__(self, x: int, y: int, width: int, height: int,
+                 segments: int = 0):
         super().__init__(x, y, width, height)
+        # `segments` > 0 draws the charge as discrete blocks instead of a
+        # continuous bar — the same read as a battery gauge, and it makes small
+        # changes visible as a block gained or lost rather than a few pixels.
+        self._segments = max(0, int(segments))
         self._energy = 0.0
         self._mode   = 0
         self._deploy = False
@@ -61,7 +66,11 @@ class ERSWidget(Widget):
         bar_top = row1_bot + gap_above
         bar_h   = chip_top - bar_top - gap_below   # hard-capped; never bleeds into chips
         if bar_h > 0:
-            DS.draw_bar_h(surface, pygame.Rect(x0, bar_top, w, bar_h), self._energy, DS.AMBER)
+            bar_rect = pygame.Rect(x0, bar_top, w, bar_h)
+            if self._segments:
+                self._draw_segmented(surface, bar_rect)
+            else:
+                DS.draw_bar_h(surface, bar_rect, self._energy, DS.AMBER)
 
         # ── Row 3: chips ──────────────────────────────────────────────────────
 
@@ -76,3 +85,15 @@ class ERSWidget(Widget):
                      state=DS.CHIP_RED if self._boost else None, dot=True)
 
         surface.set_clip(None)
+
+    def _draw_segmented(self, surface: pygame.Surface, rect: pygame.Rect) -> None:
+        """Charge as discrete blocks, filled left to right."""
+        n = self._segments
+        gap = 2
+        seg_w = max(2, (rect.width - gap * (n - 1)) // n)
+        lit = int(round(max(0.0, min(1.0, self._energy)) * n))
+        for i in range(n):
+            block = pygame.Rect(rect.x + i * (seg_w + gap), rect.y,
+                                seg_w, rect.height)
+            pygame.draw.rect(surface, DS.AMBER if i < lit else DS.PANEL3,
+                             block, border_radius=2)

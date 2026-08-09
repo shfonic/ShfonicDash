@@ -1,0 +1,19 @@
+{
+    "name": "Rally",
+    "skin": "rally",
+    "widgets": [
+        { "type": "ShiftLightsWidget", "x": 0,   "y": 0,   "width": 800, "height": 32, "count": 16 },
+
+        { "type": "GearWidget",        "x": 0,   "y": 36,  "width": 240, "height": 220 },
+        { "type": "SpeedWidget",       "x": 244, "y": 36,  "width": 234, "height": 120 },
+        { "type": "RPMGaugeWidget",    "x": 244, "y": 160, "width": 234, "height": 96 },
+        { "type": "PedalsWidget",      "x": 0,   "y": 260, "width": 478, "height": 124, "show_handbrake": true },
+        { "type": "TyreWidget",        "x": 0,   "y": 388, "width": 478, "height": 92, "show_pressure": false, "cold_temp": 35, "hot_temp": 95 },
+
+        { "type": "DistanceWidget",    "x": 482, "y": 36,  "width": 318, "height": 124 },
+        { "type": "LapInfoWidget",     "x": 482, "y": 164, "width": 318, "height": 64 },
+        { "type": "FuelWidget",        "x": 482, "y": 232, "width": 318, "height": 80, "show_laps": true },
+        { "type": "PositionWidget",    "x": 482, "y": 316, "width": 155, "height": 164, "show_total": true },
+        { "type": "LapCounterWidget",  "x": 641, "y": 316, "width": 159, "height": 164 }
+    ]
+}

@@ -89,8 +89,7 @@ _ARC_ARM_H = 562
 _ARC_N     = 74        # minor tick count
 
 _TICK_MIN  = 24        # shortest tick length (at s=0)
-_TICK_MAX  = 90        # longest tick length (at s≥0.27)
-_TICK_TAPER = 0.27     # s at which ticks reach full length
+_TICK_MAX  = 90        # longest tick length, reached where the curve ends
 
 _MAJOR_NUB = 14        # major tick inward protrusion
 _MAJOR_LBL = 30        # dist from spine to label centre (inward)
@@ -120,15 +119,76 @@ def _spine(s: float) -> tuple[float, float, float, float]:
         return _ARC_CX + (d - Lc), _ARC_CY - _ARC_R, 0.0, -1.0
 
 
+def _tick_taper() -> float:
+    """The `s` at which ticks reach full length — exactly where the quarter
+    circle meets the straight arm.
+
+    Derived rather than hard-coded. It was 0.27 against a corner at 0.224, so
+    ticks went on growing for the first few of the straight section: the ramp
+    visibly outlived the curve that motivated it.
+    """
+    Lc = _arc_lc()
+    return Lc / (Lc + _ARC_ARM_H)
+
+
 def _tick_len(s: float) -> float:
-    return _TICK_MIN + (_TICK_MAX - _TICK_MIN) * min(1.0, s / _TICK_TAPER)
+    """Tick length along the spine, eased.
+
+    A linear ramp reaches full length and stops dead, which puts a visible
+    kink in the tip profile. Smoothstep arrives with zero slope, so the tips
+    settle into the straight run instead of hitting a corner — the growth
+    reads as gradual rather than as two joined straight lines.
+    """
+    t = min(1.0, s / _tick_taper())
+    t = t * t * (3.0 - 2.0 * t)
+    return _TICK_MIN + (_TICK_MAX - _TICK_MIN) * t
+
+
+def _tip(s: float) -> tuple[float, float]:
+    """Outer end of the tick at `s`, in design coordinates."""
+    px, py, dx, dy = _spine(s)
+    ln = _tick_len(s)
+    return px + dx * ln, py + dy * ln
+
+
+def _even_tip_positions(n: int, samples: int = 2000) -> list:
+    """`s` values placing `n` ticks at equal spacing **along the tip path**.
+
+    Spacing them evenly along the spine — the obvious approach, and what this
+    did before — looks wrong, because on the quarter circle the ticks radiate:
+    their bases are evenly spaced but their tips fan apart. Measured, tips sat
+    12–18.6 px apart around the curve against 9–10 px along the straight arm,
+    so the scale visibly loosened through the bend and tightened after it.
+
+    The tips are what the eye reads as the rhythm of the scale, so they are
+    what gets spaced evenly. The trade-off is that minor ticks are no longer
+    linear in RPM — more of them fall in the curve's range. That is acceptable
+    here because the **major** ticks carry the scale (they stay on RPM
+    fractions, with labels), and the lit/unlit boundary is still positioned
+    from `s`, so the bar's length remains true.
+    """
+    xs = [i / (samples - 1) for i in range(samples)]
+    pts = [_tip(s) for s in xs]
+    cum = [0.0]
+    for a, b in zip(pts, pts[1:]):
+        cum.append(cum[-1] + math.hypot(b[0] - a[0], b[1] - a[1]))
+
+    total = cum[-1]
+    out, j = [], 0
+    for i in range(n):
+        target = total * i / (n - 1)
+        while j < samples - 2 and cum[j + 1] < target:
+            j += 1
+        span = cum[j + 1] - cum[j]
+        frac = 0.0 if span <= 0 else (target - cum[j]) / span
+        out.append(xs[j] + (xs[j + 1] - xs[j]) * frac)
+    return out
 
 
 def _build_minor_ticks() -> list:
     """Pre-compute all minor tick screen endpoints (static, computed once)."""
     out = []
-    for i in range(_ARC_N):
-        s = i / (_ARC_N - 1)
+    for s in _even_tip_positions(_ARC_N):
         px, py, dx, dy = _spine(s)
         ln = _tick_len(s)
         x1, y1 = _s2s(px, py)

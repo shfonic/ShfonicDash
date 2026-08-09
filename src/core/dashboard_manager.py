@@ -65,7 +65,19 @@ def _results_state(data: TelemetryData) -> str | None:
 
 
 def _configs_for_class(car_class: str) -> list[str]:
-    """Return config file paths that belong exactly to car_class (not sub-namespaces)."""
+    """Config paths belonging to `car_class` — the swipe cycle.
+
+    Includes both the session configs (`gt3_race`) and **alternate views**
+    (`gt3_endurance`, `formula1_overview`): a view is never auto-selected, so
+    swiping is the only way to reach it, and a whitelist of session names would
+    silently hide every one.
+
+    A *sub-namespace* must still be excluded — `formula1_2026_race.json` starts
+    with `formula1_` but belongs to a different car class. Those always leave a
+    multi-token suffix (`2026_race`), where a session or view name is a single
+    token, so that is the discriminator. No registry to keep in step: adding a
+    new view is just a new file.
+    """
     if not os.path.isdir(_CONFIGS_DIR):
         return []
     prefix = f"{car_class}_"
@@ -73,7 +85,7 @@ def _configs_for_class(car_class: str) -> list[str]:
     for fname in sorted(os.listdir(_CONFIGS_DIR)):
         if fname.endswith(".json") and fname.startswith(prefix):
             suffix = fname[len(prefix):-5]  # strip prefix and ".json"
-            if suffix in _SESSION_SUFFIXES:
+            if suffix in _SESSION_SUFFIXES or "_" not in suffix:
                 results.append(os.path.join(_CONFIGS_DIR, fname))
     return results
 
@@ -141,7 +153,11 @@ class DashboardManager:
         self._paused = data.game_paused
         self._results_state = _results_state(data)
         self._session.update(data)
-        if not self._manual_override:
+        # A forced config pins the dashboard for the whole run — without this
+        # the first frame's car_class/session_type resolves a config and
+        # replaces it, so forcing an *alternate* view for a class (one that
+        # auto-resolution never picks, e.g. gt3_endurance) silently failed.
+        if not self._manual_override and not self._force_config:
             self._auto_switch(data)
         if self._current_dashboard:
             self._current_dashboard.update(data)

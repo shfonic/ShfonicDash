@@ -81,6 +81,14 @@ def _snapshot(preset, session, lap_num=8, total_laps=20, position=6):
         max_rpm=cfg['max_rpm'],
         throttle=0.84,
         brake=0.0,
+        # Forza-only engine/g-load fields, so the road dashboards render
+        # with real figures rather than a wall of zeroes.
+        power_w=268_000.0,
+        torque_nm=540.0,
+        boost=17.4,
+        g_lat=0.96,
+        g_lon=0.42,
+        distance_travelled=19_950.0,
         lap_time=lap_time,
         last_lap=last_lap,
         best_lap=best_lap,
@@ -239,26 +247,21 @@ def qualifying(name, preset, cfg, player_pos=6, prefill=6, grid=None, **override
 _REAL_LOGS = os.path.join(os.path.dirname(__file__), 'logs')
 
 
-def menu(name, mock_mode=False, sync=False, picker=False, real=False,
-         logs_dir=None):
+def menu(name, mock_mode=False, sync=False, picker=False, real=False):
     """Render the game menu. When `real` is set, the home screen is populated
     from the actual logs/ archive (DRIVER PROFILE grade, records, last game and
-    real latest milestone) instead of the synthetic placeholder milestone.
-    Pass `logs_dir` to populate the home from a specific archive (e.g. the
-    synthetic one seeded by `_seed_home_archive()` — a believable driver profile
-    with no personal data)."""
+    real latest milestone) instead of the synthetic placeholder milestone."""
     from core.game_menu import GameMenu
     from core import config_store
 
     class _FakeServer:
-        url = "127.0.0.1:8765"
+        url = "192.168.5.182:8765"
         running = True
 
-    home_dir = logs_dir if logs_dir is not None else (_REAL_LOGS if real else "")
     m = GameMenu(screen, config_store.load(), mock_mode=mock_mode,
                  log_server=_FakeServer() if sync else None,
-                 logs_dir=home_dir)
-    if real or logs_dir is not None:
+                 logs_dir=_REAL_LOGS if real else "")
+    if real:
         # _scan_milestone() kicks off a background thread; run the load
         # synchronously so the data is present before we draw a single frame.
         m._load_home()
@@ -282,6 +285,88 @@ def menu(name, mock_mode=False, sync=False, picker=False, real=False,
         m._draw_picker(buttons, back_rect, record_rect, None)
     else:
         m._draw_home(m._sync_rect(), m._power_rect(), None)
+    _save(name)
+
+
+def profile_shot(name, logs_dir):
+    """The deep PROFILE screen — reached from the home hero card. Previously
+    rendered by nothing, so a change to it could not be reviewed.
+
+    Uses the same synthetic archive as the history shots, so the screen has
+    graded sessions to summarise rather than rendering an empty state.
+    """
+    from core.profile_browser import ProfileBrowser
+    b = ProfileBrowser(screen, logs_dir, flip=False)
+    b._load()          # run() does this; _draw alone renders an empty state
+    b._draw()
+    _save(name)
+
+
+def settings_shot(name, tab=0):
+    """The settings overlay, drawn over a frozen menu backdrop the way the real
+    screen does. Also previously unrendered.
+
+    `_draw` is called directly rather than `run()`, which is a blocking event
+    loop — the same approach companion_qr already takes for the QR modal.
+    """
+    from core.game_menu import GameMenu
+    from core.settings_overlay import SettingsOverlay
+    from core import config_store
+
+    m = GameMenu(screen, config_store.load(), logs_dir=_REAL_LOGS)
+    m._load_home()
+    m._draw_home(m._sync_rect(), m._power_rect(), None)
+    frozen = screen.copy()
+
+    cfg = config_store.load()
+    ov = SettingsOverlay()
+    rects = ov._build_rects(True, tab, show_data_tabs=True)
+    ov._draw(screen, frozen, False,
+             cfg.get("theme", "charcoal"), cfg.get("accent_mode", "standard"),
+             cfg.get("units", "metric"), tab, None, rects, in_menu=True,
+             enabled_games={})
+    _save(name)
+
+
+def companion_qr(name):
+    """The scannable web-companion pairing QR, drawn over the home menu — what
+    the COMPANION pill opens. Mirrors SettingsOverlay._show_qr_modal's single
+    frame (the modal itself is a blocking loop, so its layout is replicated)."""
+    from core.game_menu import GameMenu
+    from core.settings_overlay import SettingsOverlay
+    from core import config_store, qr_render
+    from dashboard.widgets import design_system as DS
+
+    class _FakeServer:
+        url = "192.168.5.182:8765"
+        running = True
+
+    # Home menu as the frozen backdrop the modal dims.
+    m = GameMenu(screen, config_store.load(), log_server=_FakeServer(),
+                 logs_dir=_REAL_LOGS)
+    m._web_mode = "menu"          # ensure the COMPANION pill is present
+    m._load_home()
+    m._draw_home(m._sync_rect(), m._power_rect(), None)
+
+    server_url = _FakeServer.url
+    url = f"http://{server_url}/app?key=A4F92C7B"   # sample pairing code
+    module_px = min(7, max(3, qr_render.fit_module_px(url, 320)))
+    qr_surf = qr_render.to_surface(url, module_px=module_px,
+                                   dark=(20, 20, 20), light=(245, 245, 245))
+
+    ov = SettingsOverlay()
+    scrim = pygame.Surface((800, 480), pygame.SRCALPHA)
+    scrim.fill((0, 0, 0, 220))
+    screen.blit(scrim, (0, 0))
+    qr_rect = qr_surf.get_rect(center=(400, 218))
+    pad = pygame.Rect(qr_rect.x - 14, qr_rect.y - 14,
+                      qr_rect.width + 28, qr_rect.height + 28)
+    pygame.draw.rect(screen, (245, 245, 245), pad, border_radius=12)
+    screen.blit(qr_surf, qr_rect)
+    cap = ov._font_label.render("SCAN TO OPEN THE WEB COMPANION", True, DS.TEXT2)
+    screen.blit(cap, cap.get_rect(center=(400, qr_rect.bottom + 34)))
+    sub = ov._font_url.render(f"{server_url}/app   ·   TAP TO CLOSE", True, DS.TEXT3)
+    screen.blit(sub, sub.get_rect(center=(400, qr_rect.bottom + 56)))
     _save(name)
 
 
@@ -340,62 +425,18 @@ def session_summary(name, session_type, times, prior_times=None, **csv_kwargs):
     _save(name)
 
 
-def _seed_home_archive():
-    """Write a believable multi-game session archive to a temp dir so the menu
-    home shows a populated DRIVER PROFILE (grade + games/sessions/trophies
-    counts + a real latest-PB milestone) — synthetic data only, no personal
-    logs. Returns the directory path."""
-    import tempfile
-    d = tempfile.mkdtemp()
-    sessions = [
-        # (filename, times, session_type, started, extra kwargs)
-        ('session_20260612_1930_race.csv',
-         [93.4, 92.6, 92.9, 92.5, 92.7, 92.4, 92.5, 92.3], 'race',
-         '2026-06-12T19:30:00', dict(positions=[9, 8, 7, 7, 6, 6, 5, 5])),
-        ('session_20260615_2015_qualifying.csv',
-         [91.2, 90.7, 90.9], 'qualifying', '2026-06-15T20:15:00', {}),
-        ('session_20260619_1000_hotlap.csv',
-         [89.9, 89.3, 89.1, 89.4, 88.9], 'hotlap', '2026-06-19T10:00:00', {}),
-        ('session_20260624_1930_practice.csv',
-         [91.5, 90.9, 90.6, 90.8, 90.5, 90.7], 'practice',
-         '2026-06-24T19:30:00', {}),
-        ('session_20260628_2000_race.csv',
-         [92.9, 92.1, 92.4, 92.0, 92.3, 92.1], 'race', '2026-06-28T20:00:00',
-         dict(positions=[6, 5, 5, 4, 4, 3])),
-        ('session_20260703_1945_qualifying.csv',
-         [90.8, 90.2, 90.4], 'qualifying', '2026-07-03T19:45:00', {}),
-        ('session_20260709_1000_hotlap.csv',
-         [89.1, 88.7, 88.402, 88.6, 88.5], 'hotlap', '2026-07-09T10:00:00', {}),
-        ('session_20260714_1930_practice.csv',
-         [90.6, 90.1, 89.9, 90.2, 89.8, 90.0], 'practice',
-         '2026-07-14T19:30:00', {}),
-    ]
-    for i, (fname, times, stype, started, kw) in enumerate(sessions):
-        text = _summary_csv(times, stype, started, **kw)
-        # A couple of sessions on a second game so GAMES reads > 1.
-        if i in (1, 5):
-            text = (text.replace('S,game,f1_25', 'S,game,pcars2')
-                        .replace('S,car_name,McLaren', 'S,car_name,Formula Renault 3.5')
-                        .replace('S,car_class,formula1', 'S,car_class,pcars2'))
-        with open(os.path.join(d, fname), 'w') as f:
-            f.write(text)
-    return d
-
-
 # ── generate ──────────────────────────────────────────────────────────────────
 
 print('Generating screenshots...')
 
-# Menu — the README/home shot is populated from a synthetic archive (grade,
-# records, trophies, latest-PB milestone) so it shows a believable driver
-# profile rather than an empty first-run state. No personal data.
-menu('menu', logs_dir=_seed_home_archive())
-menu('menu_empty')
+# Menu
+menu('menu')
 menu('menu_mock', mock_mode=True)
 menu('menu_sync', sync=True)
 menu('menu_picker', picker=True)
 menu('menu_picker_mock', mock_mode=True, picker=True)
 menu('menu_real', real=True)            # home populated from the real logs/ archive
+companion_qr('companion_qr')            # scannable web-companion pairing QR modal
 
 # Light-theme variants — the rest of the set renders in the saved theme; these
 # two show how the menu + a live dashboard look under the Light theme. Restore
@@ -417,14 +458,31 @@ practice('gt4_practice', 'gt4', 'gt4_practice.json')
 
 # F1 2025
 race('formula1_race',                  'f1', 'formula1_race.json')
+race('formula1_spotter',               'f1', 'formula1_spotter.json',
+     game='f1_25', track='Silverstone', pos_valid=True,
+     pos_x=201.15, pos_z=-349.95, heading=-2.2622,
+     opponents_pos=[
+         {'x': 194.99, 'z': -355.05, 'yaw': -2.2622},
+         {'x': 204.92, 'z': -351.37, 'yaw': -2.2000},
+     ])
+# Overview view: the live track map + mini-map + spotter radar together. The
+# mock circuit has no recorded map, so this shot is placed on a real one —
+# a point on Silverstone's racing line, with the heading down the track.
+race('formula1_overview',              'f1', 'formula1_overview.json',
+     game='f1_25', track='Silverstone', pos_valid=True,
+     pos_x=201.15, pos_z=-349.95, heading=-2.2622, lap_distance=1472.6,
+     # One car a length ahead, one alongside on the driver's right — the
+     # radar's two threat levels. World coordinates derived from the player's
+     # heading using the corrected left-handed right vector; the old fixture
+     # was built with the mirrored one and put this car on the wrong side.
+     opponents_pos=[
+         {'x': 194.99, 'z': -355.05, 'yaw': -2.2622},
+         {'x': 204.92, 'z': -351.37, 'yaw': -2.2000},
+     ])
 race('formula1_race_red',              'f1', 'formula1_race.json', flag='red')
 race('formula1_race_pit_limiter',      'f1', 'formula1_race.json', pit_limiter=True, speed=69.0, rpm=3750, gear='2')
 practice('formula1_practice',          'f1', 'formula1_practice.json')
 qualifying('formula1_qualifying',      'f1', 'formula1_qualifying.json')
-
-# Formula Ford / Formula Rookie — LCD-style dashboard
-race('formula_ford_race',        'formula_rookie', 'lcd_race.json')
-practice('formula_ford_practice', 'formula_rookie', 'lcd_practice.json')
 
 # F1 2026
 race('formula1_2026_race',             'f1_26', 'formula1_2026_race.json')
@@ -449,9 +507,48 @@ practice('fh6_practice', 'fh6', 'fh6_practice.json')
 race('fm_race',         'fm', 'fm_race.json')
 practice('fm_practice', 'fm', 'fm_practice.json')
 
+# DeLorean — a bespoke python_class dashboard, and previously rendered by
+# nothing at all, so a change to it could not show up in review.
+race('delorean_race',         'delorean', 'delorean_race.json')
+practice('delorean_practice', 'delorean', 'delorean_practice.json')
+
+# Hotlap layouts share the practice frame; rendered so a change to one is seen.
+practice('formula1_hotlap',      'f1',    'formula1_hotlap.json')
+practice('formula1_2026_hotlap', 'f1_26', 'formula1_2026_hotlap.json')
+practice('f2_hotlap',            'f2',    'f2_hotlap.json')
+
+race('formula1_2026_spotter',    'f1_26', 'formula1_2026_spotter.json',
+     game='f1_25', track='Silverstone', pos_valid=True,
+     pos_x=201.15, pos_z=-349.95, heading=-2.2622,
+     opponents_pos=[
+         {'x': 194.99, 'z': -355.05, 'yaw': -2.2622},
+         {'x': 204.92, 'z': -351.37, 'yaw': -2.2000},
+     ])
+
+# Formula Ford / kart LCD panel — also missing, so its screenshots were stale.
+race('formula_ford_race',         'formula_rookie', 'lcd_race.json')
+practice('formula_ford_practice', 'formula_rookie', 'lcd_practice.json')
+
+# Project CARS 2 — was missing from this script, so its screenshots were
+# stale artefacts of an older revision rather than current output.
+race('pcars2_race',         'pcars2', 'pcars2_race.json')
+practice('pcars2_practice', 'pcars2', 'pcars2_practice.json')
+
 # Gran Turismo 7
 race('gt7_race',         'gt7', 'gt7_race.json')
 practice('gt7_practice', 'gt7', 'gt7_practice.json')
+
+# Skinned car archetypes — each carries its own palette, typography and panel
+# shape (dashboard/widgets/skins.py) rather than the driver's global theme.
+race('classic_default',  'classic',  'classic_default.json')
+race('tuner_default',    'tuner',    'tuner_default.json')
+race('hypercar_default', 'hypercar', 'hypercar_default.json')
+# Mid-stage: handbrake pulled, 8.4 km covered in 7:12. `_snapshot` builds a
+# per-frame state and doesn't accumulate, so the trip meter and its paired
+# clock are supplied here — average speed is derived from the two.
+race('rally_default',    'rally',    'rally_default.json',
+     handbrake=0.65, distance_travelled=8420.0, session_elapsed=432.0)
+race('gt3_endurance',    'gt3',      'gt3_endurance.json')
 
 def history_shots():
     """History browser list + detail over a synthetic logs dir."""
@@ -491,9 +588,13 @@ def history_shots():
     b._open_detail(b._rows[1])   # the 2026-07-05 race (events + standings-rich)
     b._draw_detail()
     _save('history_detail')
+    return d
 
 
-history_shots()
+_HIST_DIR = history_shots()
+profile_shot('profile', _HIST_DIR)
+settings_shot('settings_display', tab='display')
+settings_shot('settings_games', tab='games')
 
 
 def pre_session_shot():

@@ -30,8 +30,12 @@ class QualifyingTableWidget(Widget):
         self._player_pos: int = 0
         self._total_cars: int = 0
 
-        row_sz = max(11, int(height * 0.10))
-        hdr_sz = max(9,  int(height * 0.085))
+        # Capped, not purely proportional. Row height sets how many drivers
+        # fit, so a font tied only to widget height means a taller table shows
+        # the same two or three names in larger type — the opposite of what
+        # more space is for. Beyond ~20 px the extra height buys rows instead.
+        row_sz = max(11, min(int(height * 0.10), 20))
+        hdr_sz = max(9,  min(int(height * 0.085), 15))
         self._row_font = load_ui(row_sz)
         self._hdr_font = load_ui(hdr_sz)
 
@@ -169,12 +173,17 @@ class QualifyingTableWidget(Widget):
                 surface.blit(rns, rns.get_rect(midleft=(cur_x, row_mid)))
                 cur_x += rns.get_width() + 4
 
-            # Driver name, clipped to remaining column space
+            # Driver name, shortened to the remaining column space.
+            # Truncated on a character boundary rather than cropped as pixels:
+            # a half-drawn glyph reads as a rendering fault, where a shortened
+            # name reads as deliberate — and a driver recognises "VERSTAP"
+            # perfectly well.
             name      = entry["name"] if entry else "---"
             name_avail = name_w - (cur_x - name_x)
+            if name_avail > 0:
+                while name and self._row_font.size(name)[0] > name_avail:
+                    name = name[:-1]
             ns = self._row_font.render(name, True, DS.TEXT)
-            if ns.get_width() > name_avail > 0:
-                ns = ns.subsurface((0, 0, name_avail, ns.get_height()))
             surface.blit(ns, ns.get_rect(midleft=(cur_x, row_mid)))
 
             # Best lap time

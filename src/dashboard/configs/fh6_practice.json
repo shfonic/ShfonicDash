@@ -1,17 +1,131 @@
 {
     "name": "Forza Horizon 6 Practice",
-    "background": [12, 13, 16],
+    "skin": "hero",
+    "groups": [
+        {
+            "x": 0,
+            "y": 34,
+            "width": 236,
+            "height": 72,
+            "cut": [
+                0,
+                0,
+                30,
+                0
+            ],
+            "fill": false
+        },
+        {
+            "x": 564,
+            "y": 34,
+            "width": 236,
+            "height": 72,
+            "cut": [
+                0,
+                0,
+                0,
+                30
+            ],
+            "fill": false
+        },
+        {
+            "x": 40,
+            "y": 334,
+            "width": 720,
+            "height": 140,
+            "cut": [
+                24,
+                24,
+                24,
+                24
+            ],
+            "fill": false
+        }
+    ],
     "widgets": [
-        { "type": "ShiftLightsWidget", "x": 0,   "y": 0,   "width": 800, "height": 32, "count": 12, "rpm_start": 0.55 },
-        { "type": "FlagWidget",        "x": 650,  "y": 2,   "width": 148, "height": 28 },
-        { "type": "LapCounterWidget",  "x": 0,    "y": 32,  "width": 80,  "height": 80 },
-        { "type": "LapInfoWidget",     "x": 80,   "y": 32,  "width": 720, "height": 80 },
-        { "type": "RPMGaugeWidget",    "x": 0,    "y": 112, "width": 200, "height": 180 },
-        { "type": "GearWidget",        "x": 200,  "y": 112, "width": 370, "height": 180 },
-        { "type": "SpeedWidget",       "x": 570,  "y": 112, "width": 230, "height": 100, "unit": "km/h" },
-        { "type": "PedalsWidget",      "x": 570,  "y": 212, "width": 230, "height": 80 },
-        { "type": "TyreWidget",        "x": 0,    "y": 292, "width": 570, "height": 68, "show_pressure": false },
-        { "type": "FuelWidget",        "x": 570,  "y": 292, "width": 230, "height": 68 },
-        { "type": "LapListWidget",     "x": 0,    "y": 360, "width": 800, "height": 120 }
+        {
+            "type": "ShiftLightsWidget",
+            "x": 0,
+            "y": 0,
+            "width": 800,
+            "height": 32,
+            "count": 16
+        },
+        {
+            "type": "FlagWidget",
+            "x": 650,
+            "y": 2,
+            "width": 148,
+            "height": 28
+        },
+        {
+            "type": "PositionWidget",
+            "x": 6,
+            "y": 38,
+            "width": 112,
+            "height": 64,
+            "show_total": true
+        },
+        {
+            "type": "LapCounterWidget",
+            "x": 120,
+            "y": 38,
+            "width": 112,
+            "height": 64
+        },
+        {
+            "type": "DeltaWidget",
+            "x": 250,
+            "y": 30,
+            "width": 300,
+            "height": 86,
+            "label": "",
+            "valign": "bottom"
+        },
+        {
+            "type": "LapInfoWidget",
+            "x": 568,
+            "y": 38,
+            "width": 228,
+            "height": 64,
+            "columns": [
+                "best",
+                "lap_time"
+            ]
+        },
+        {
+            "type": "TyreCarWidget",
+            "x": 18,
+            "y": 190,
+            "width": 236,
+            "height": 138,
+            "cold_temp": 40,
+            "hot_temp": 100
+        },
+        {
+            "type": "RevArcWidget",
+            "x": 289,
+            "y": 110,
+            "width": 222,
+            "height": 222,
+            "show_scale": false
+        },
+        {
+            "type": "PedalsWidget",
+            "x": 564,
+            "y": 118,
+            "width": 236,
+            "height": 210,
+            "show_values": true,
+            "colour_labels": true,
+            "full_labels": true
+        },
+        {
+            "type": "LapListWidget",
+            "x": 64,
+            "y": 342,
+            "width": 672,
+            "height": 126
+        }
     ]
 }

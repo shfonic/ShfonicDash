@@ -40,6 +40,12 @@ python main.py --mock --mock-preset fm           --no-flip --show-cursor
 python main.py --mock --mock-preset fh6          --no-flip --show-cursor
 python main.py --mock --mock-preset gt7          --no-flip --show-cursor
 
+# Skinned car archetypes (see Dashboard Skins) — car types, not games
+python main.py --mock --mock-preset classic      --no-flip --show-cursor
+python main.py --mock --mock-preset tuner        --no-flip --show-cursor
+python main.py --mock --mock-preset hypercar     --no-flip --show-cursor
+python main.py --mock --mock-preset rally        --no-flip --show-cursor
+
 # Override the session type
 python main.py --mock --mock-preset gt3 --mock-session race       --no-flip --show-cursor
 python main.py --mock --mock-preset f1  --mock-session qualifying --no-flip --show-cursor
@@ -210,6 +216,31 @@ Most dashboards are pure JSON files in `src/dashboard/configs/`. No Python code 
 
 `type`, `x`, `y`, `width`, `height` are reserved; any additional keys are forwarded as kwargs to the widget constructor.
 
+#### Dashboard Skins (`src/dashboard/widgets/skins.py`)
+
+A config's optional top-level `"skin"` key gives it a **car identity** — palette, typography and panel shape — instead of the driver's global theme:
+
+```json
+{ "name": "Classic", "skin": "chrome", "widgets": [ … ] }
+```
+
+A theme ([themes.py](src/dashboard/widgets/themes.py)) is the *driver's* preference and applies everywhere; a skin belongs to *one dashboard* and expresses what kind of car it is, so **a skinned config opts out of the theme for its own render** while unskinned configs follow it exactly as before. Shipped skins: `road` (Forza Horizon — cool blue on near-black; note it **rebinds `GREEN` to cyan**, because the accent names are roles rather than hues and "throttle" is the role `GREEN` plays), `chrome` (classic road car — ivory dials, chrome bezels, serif numerals), `bosch` (GT/endurance — black, warm white and amber, square corners), `neon` (JDM/tuner — sunken wells, 14-segment numerals, cyan/magenta), `minimal` (hypercar/EV — frameless, near-empty), `rally` (gravel-olive with safety orange, thick borders and square corners — chosen for daylight, dust and vibration rather than mood), `hero` (the reference-mockup look — true black behind softly rounded, barely-there panels so clusters float rather than sit in a grid of boxes).
+
+How it works, and the three rules that follow from it:
+
+- Every widget already reads `design_system.ATTR` at draw time and only one dashboard renders per frame, so `ConfigDashboard.render` **pushes the skin's palette over those globals and restores them immediately after** (`skins.applied()`). No widget knows skins exist, and anything drawn later in the frame — settings, summary, debrief — still sees the driver's theme.
+- **Fonts are the exception**: widgets build theirs in their constructors, so the *family* is set before the widgets are instantiated (`fonts.set_family`) and reset afterwards. Families live in [fonts.py](src/dashboard/widgets/fonts.py) (`default` / `classic` / `segment`); the cache is keyed by `(family, role, size)`. The `segment` family renders through a substituting Font — DSEG has no U+2212, so an unsubstituted negative delta is a tofu box.
+- **A skin must declare the full surface + text set**, never a partial one. A skin setting only `PANEL` would inherit `TEXT` from whatever theme is active, and the light theme's near-black text on a dark skin panel is unreadable. `themes.py` carries the same rule for the same reason. Panel *shape* is a `PANEL_STYLE` id that `draw_panel` branches on, so a skin changes a panel's form and not merely its colour. `DS.PANEL_STYLES` is the single list of valid ids (`flat`/`bezel`/`ghost`/`glass`/`heavy`/`inset`/`none`) — tests assert both that every skin names one of them and that each one renders distinctly, so a style that is listed but never branched on cannot silently fall back to flat.
+
+**Groups — structure without boxes.** Per-widget panels cannot produce a connected surface: a dense layout has a dozen widgets, so a dozen panels is a dozen boxes however faint each one is drawn. A config's optional top-level `"groups"` list draws soft regions *behind* the widgets instead — pair it with a skin whose `PANEL_STYLE` is `none` (as `hero` does) so the widgets themselves are frameless. Each group takes `x`/`y`/`width`/`height` plus:
+
+- **`cut`** — chamfers the corners, one number for all four or `[tl, tr, br, bl]`. This is the stronger of the two shape controls: a rectangle with four right angles reads as a box however soft its fill, while an angled corner reads as a cut panel and lets neighbouring regions imply a diagonal across the screen. `formula1_hero.json` uses asymmetric cuts so the header cells angle toward the centre.
+- **`radius`** — plain rounded corners, used when no `cut` is given.
+
+`draw_group` deliberately paints **no outline** — an edge is precisely what makes a region read as a box, so outlining five groups just trades twelve boxes for five. The region is a fill a few percent above the ground plus a faint top lip. Chamfered groups and the rev arc both fill through `pygame.gfxdraw` (`filled_polygon` + `aapolygon`): the plain polygon call has no anti-aliasing, and a hard pixel staircase on a diagonal defeats the point of cutting the corner. Both fall back to `pygame.draw.polygon` where gfxdraw is unavailable.
+
+Skinned archetype configs ship as `classic_default.json`, `tuner_default.json`, `hypercar_default.json`, `rally_default.json` and `gt3_endurance.json`. The first four are *car archetypes* rather than games: their `car_class` is assigned to real cars through the slug column of `telemetry/forza_cars.csv` — the same route the DeLorean takes — and each has a matching mock preset (`--mock-preset classic|tuner|hypercar|rally`). `gt3_endurance.json` is an **alternate view**: auto-resolution never picks it, and it is reached by swiping (see Dashboard Config Resolution). `formula1_overview.json` is the same idea for F1 — the broadcast-style overview carrying the track map, mini-map and spotter radar — and the **`hero` family** is the port of the reference mockup in `ideas/`: hero delta over the `RevArcWidget` centre cluster, `TyreCarWidget`, segmented ERS and chamfered outline regions. It covers `formula1` and `formula1_2026` — `*_hero` (race view), `*_spotter` (race view with the radar in place of throttle/brake), and the auto-selected `*_practice` / `*_hotlap` / `*_qualifying`, which give sector times a full-width row and put the session's own table in the floating region below it. **Both families are generated from one definition** and differ only by the 2026 active-aero widget.
+
 #### Custom Python Dashboards
 
 For dashboards that can't be expressed as a widget grid (e.g. fully custom rendering), set `python_class` in the JSON:
@@ -234,7 +265,9 @@ The class is imported and instantiated with `(width, height)`. See [delorean_das
 2. `{car_class}_default.json` — e.g. `gt3_default.json`
 3. `default.json`
 
-Swipe left/right on the touchscreen manually cycles through all configs for the current car class.
+Swipe left/right on the touchscreen manually cycles through all configs for the current car class (any `{car_class}_*.json`). That is how **alternate views** are reached — a config whose suffix is not a session type, e.g. `gt3_endurance.json` or `formula1_overview.json`, is never auto-selected but is always one swipe away.
+
+A `force_config` (`App(force_config=…)`) **pins** the dashboard for the whole run and disables auto-switching — without that the first frame's `car_class`/`session_type` resolves a config and silently replaces the forced one.
 
 ### Adding a New Car Dashboard
 
@@ -243,9 +276,11 @@ Swipe left/right on the touchscreen manually cycles through all configs for the 
    - **FH6**: add a `CarOrdinal → class_name` entry to `_KNOWN_CARS` in [fh6.py](src/telemetry/fh6.py) (discover the ordinal by driving the car and reading `car_ordinal` from the text dashboard or logs)
    - **F1 2025**: car class is derived from participant data / packet format — see `_CLASS_MAP` in [f1_2025.py](src/telemetry/f1_2025.py)
 
-2. **Create config JSON files** in `src/dashboard/configs/` named `{car_class}_{session_type}.json`. At minimum provide a `race` config; add `practice`, `qualifying`, `hotlap` as needed.
+2. **Create config JSON files** in `src/dashboard/configs/` named `{car_class}_{session_type}.json`. At minimum provide a `race` config; add `practice`, `qualifying`, `hotlap` as needed. A `{car_class}_default.json` covers every session type at once — the right choice for road-car archetypes, which have no qualifying.
 
 3. **Add a mock preset** in `src/telemetry/mock.py` `PRESETS` dict if you want to test the dashboard without a live game.
+
+4. **Add a screenshot line** to `take_screenshots.py` so the layout is regenerated with the rest (see Screenshots).
 
 ### Widgets (`src/dashboard/widgets/`)
 
@@ -258,12 +293,12 @@ Available widgets (registered in [registry.py](src/dashboard/widgets/registry.py
 | `GearWidget` | `GearWidget` | Current gear (large 7-seg style) |
 | `SpeedWidget` | `SpeedWidget` | Speed; accepts `unit: "km/h"` or `"mph"` |
 | `RPMGaugeWidget` | `RPMGaugeWidget` | Curved + bar RPM sweep |
-| `PedalsWidget` | `PedalsWidget` | Throttle / brake vertical bars |
-| `ShiftLightsWidget` | `ShiftLightsWidget` | Top-row LEDs, green→yellow→red; accepts `count` |
-| `LapInfoWidget` | `LapInfoWidget` | Current / last / best lap times |
+| `PedalsWidget` | `PedalsWidget` | Throttle / brake vertical bars; `show_handbrake` adds a third (Forza only — other sources report 0.0). Needs ~110 px of height or the 20 segments collapse to their 2 px minimum and read as one solid block |
+| `ShiftLightsWidget` | `ShiftLightsWidget` | Top-row LEDs, green→yellow→red; accepts `count`, `rpm_start`, `rpm_shift`, and `style` (`bar` blocks or `round` glass lamps) |
+| `LapInfoWidget` | `LapInfoWidget` | Lap time / best / delta; `columns` selects and orders them (a layout with a separate `DeltaWidget` asks for `["best", "lap_time"]`). Three columns need ~110 px each before the times collide |
 | `TyreWidget` | `TyreWidget` | Tyre temps + optional pressures (`show_pressure`, `cold_temp`, `hot_temp`) |
 | `FuelWidget` | `FuelWidget` | Fuel level + optional laps remaining (`show_laps`) |
-| `ERSWidget` | `ERSWidget` | ERS/hybrid battery level |
+| `ERSWidget` | `ERSWidget` | ERS/hybrid battery level + deploy/mode chips; `segments` > 0 draws the charge as discrete blocks |
 | `DRSWidget` | `DRSWidget` | DRS status indicator |
 | `SectorTimesWidget` | `SectorTimesWidget` | S1/S2/S3 with delta colouring |
 | `LapListWidget` | `LapListWidget` | Scrolling history of completed laps |
@@ -272,7 +307,17 @@ Available widgets (registered in [registry.py](src/dashboard/widgets/registry.py
 | `GapWidget` | `GapWidget` | Gap ahead / behind |
 | `FlagWidget` | `FlagWidget` | Current flag colour |
 | `ProximityWidget` | `ProximityWidget` | Ahead/behind gap proximity strip |
-| `SpotterWidget` | `SpotterWidget` | Top-down spotter radar — cars around the player from `opponents_pos`, amber close / red alongside; accepts `range_m` (F1 + mock only; not in any shipped config yet) |
+| `SpotterWidget` | `SpotterWidget` | Top-down spotter radar — cars around the player from `opponents_pos`, amber close / red alongside, plus a **side glow** bleeding in from the edge a car is on (`side_glow`, default on). Accepts `range_m`. F1 + mock only; shipped in `formula1_overview.json` and the `*_spotter` views. **Handedness lives entirely in `to_local`** — F1's world is left-handed, verified on the rig; a right-handed source is a one-line negation there |
+| `DialGaugeWidget` | `DialGaugeWidget` | Analogue needle gauge — tick-marked arc, redline band, digital readout. `source` (`rpm`/`speed`/`fuel`/`ers`/`throttle`/`brake`) picks the value and brings per-source defaults; `min_value`/`max_value`/`step`/`redline`/`start_angle`/`sweep_angle`/`label`/`unit`/`show_value` override them. `max_value` omitted means "track the car's own limit" (rev limit, tank size). The only round widget — it is what makes a config read as an instrument binnacle |
+| `RevArcWidget` | `RevArcWidget` | **Centre cluster** — segmented circular rev counter wrapping a huge gear digit, with RPM above and speed in the arc's open bottom. Replaces separate RPM/gear/speed boxes: shift timing is read from the *shape* of the lit arc in peripheral vision. Zone thresholds (`amber_at`/`red_at`) are fractions of the rev range, so one config serves a 6,000 rpm road car and a 12,500 rpm F1 engine. Shares its sweep geometry with `DialGaugeWidget` |
+| `TyreCarWidget` | `TyreCarWidget` | Tyre temps placed around a plan view of the car instead of in a 2×2 grid, so the reading *is* where the tyre is. Curved heat arc per corner + compound pill. Shares `temp_color` and the compound palette with `TyreWidget` so the two never disagree |
+| `DeltaWidget` | `DeltaWidget` | Delta as the headline: large signed value, drawn direction triangle and the word FASTER/SLOWER (a driver reads a word and a colour faster than a minus sign). A `DEADBAND` stops the word flickering on the games' jittery delta fields |
+| `DistanceWidget` | `DistanceWidget` | Trip meter — distance covered plus running average speed, in km/m or mi/yd per the unit system. `source` is `travelled` (cumulative `distance_travelled`, the point-to-point reading) or `lap` (`lap_distance`). **Each distance is paired with the clock that measures the same span** — cumulative over `session_elapsed`, lap over `lap_time`; crossing them reports an average several times the car's real speed |
+| `RevSweepWidget` | `RevSweepWidget` | Fine-tick rev **scale** with a travelling marker — a shallow ~200° arc, white through the range and red past `redline`, numbered in thousands. Distinct from `RevArcWidget` by intent: the race ring *fills*, so shift timing reads from the shape of the lit arc; a road car's rev counter is a reference where nothing is used up as the revs climb, and the redline is printed whether you are near it or not. `ticks` must satisfy `(ticks-1) % major_every == 0` or the top of the scale goes unnumbered |
+| `StatWidget` | `StatWidget` | One labelled figure with a unit, `source`-driven (`power`/`torque`/`boost`/`distance`/`top_speed`/`g_lat`/`speed`). Power converts W→HP and distance switches m→km (yd→mi) at the whole unit; `top_speed` reads `SessionHistory`, since it is accumulated |
+| `GForceWidget` | `GForceWidget` | Lateral/longitudinal load as a dot on crosshairs. Clamped by **magnitude**, not per-axis — clipping the axes separately drags a 45° load toward the corner of a square and misreports how the car is loaded |
+| `TrackMapWidget` | `TrackMapWidget` | Full circuit, north-up and fixed, with the car as a moving dot. Reads the recorded track JSON via `sessionlog.trackmap`; the outline is projected to screen space **once per track change** (re-projecting 800 edge points per frame would cost more than the rest of the dashboard on a Pi 3). Accepts `show_line` / `show_edges`. Needs `pos_valid` (F1 + mock) |
+| `MiniMapWidget` | `MiniMapWidget` | Zoomed slice of track around the car, rotated so the car points up — the corner-ahead driving aid. Rebuilt per frame from `trackmap.crop_geometry` (~100 points). Accepts `range_m`, `car_offset`. Rotation happens in **world** space (`heading_to_north`), so the map's cosmetic `orientation` cancels out |
 | `AeroWidget` | `AeroWidget` | Active aero / boost (F1 2026) |
 
 To add a new widget: create a file in `src/dashboard/widgets/`, implement the `Widget` base class, then import and register it in [registry.py](src/dashboard/widgets/registry.py).

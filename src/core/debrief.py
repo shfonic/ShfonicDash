@@ -198,8 +198,11 @@ class DebriefScreen:
 
         is_feeling = self._q["id"] == "feeling"
         for i, (aid, label, rect) in enumerate(self._rects):
-            pygame.draw.rect(screen, DS.PANEL, rect, border_radius=12)
-            pygame.draw.rect(screen, DS.BORDER, rect, width=1, border_radius=12)
+            # Outlined, alternating the cut corner along the row so six
+            # answers do not read as six identical boxes.
+            DS.draw_chamfered(screen, rect, DS.BORDER,
+                              (0, 18, 0, 18) if i % 2 == 0 else (18, 0, 18, 0),
+                              glass=True)
             t = self._f_opt.render(label.upper(), True, DS.TEXT)
             if is_feeling:
                 _draw_face(screen, i, rect.centerx, rect.y + 44)

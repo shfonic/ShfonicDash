@@ -62,11 +62,19 @@ class TestGallery:
         assert any(e[1]["id"] == "clean_sweep" for e in earned)
 
     def test_draw_smoke(self, tmp_path):
+        """The gallery puts something on screen.
+
+        Sampled over a grid rather than at three fixed points: the original
+        points sat on filled badge tiles, so the test failed the moment the
+        tiles became outlines — a change in appearance, not in whether
+        anything was drawn.
+        """
         from dashboard.widgets import design_system as DS
         b = _browser(tmp_path)
         b._draw()
-        assert any(b._screen.get_at((x, y))[:3] != DS.BG
-                   for x, y in ((30, 30), (60, 100), (400, 200)))
+        lit = sum(1 for x in range(10, 790, 10) for y in range(10, 470, 10)
+                  if b._screen.get_at((x, y))[:3] != DS.BG)
+        assert lit > 20, f"gallery drew almost nothing ({lit} lit samples)"
 
     def _tap_badge(self, b, predicate):
         """Tap the first badge row whose (bdef, state) matches predicate."""

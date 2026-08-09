@@ -126,6 +126,10 @@ class SessionSummaryView:
         sub_y = y + title.get_height() + 6
         sub_s = self._f_sub.render(sub.strip(), True, DS.TEXT3)
         screen.blit(sub_s, (px, sub_y))
+        # Tracks the lowest thing in the header. The blocks below used to start
+        # at a fixed y, so a second right-aligned line — the badge banner — was
+        # drawn straight over the top of them.
+        header_bottom = sub_y + sub_s.get_height()
 
         # Tyres used, in running order — chip + lap count per stint
         if s.get("stints"):
@@ -149,6 +153,7 @@ class SessionSummaryView:
                 color = DS.on_panel(DS.PURPLE)
             ob = self._f_sub.render(txt, True, color)
             screen.blit(ob, ob.get_rect(topright=(self._w - px, sub_y)))
+            header_bottom = max(header_bottom, sub_y + ob.get_height())
 
         # Career badge earned this session — the cockpit's moment.
         # Most notable award only; the full gallery lives on the phone.
@@ -156,15 +161,19 @@ class SessionSummaryView:
         if line:
             aw = self._f_sub.render(line, True, DS.on_panel(DS.AMBER))
             screen.blit(aw, aw.get_rect(topright=(self._w - px, sub_y + 22)))
+            header_bottom = max(header_bottom, sub_y + 22 + aw.get_height())
 
         # Focus verdict banner — how the session tracked against the driver's
         # chosen focus. Shifts the blocks below down only when present, so a
         # focus-less session keeps the original layout exactly.
         fv = s.get("focus_verdict")
-        panel_top = 122
+        # 122 stays the floor, so a session with no badge and no focus keeps
+        # exactly the layout it had; a badge pushes everything down instead of
+        # being overdrawn.
+        panel_top = max(122, header_bottom + 10)
         if fv:
-            self._draw_focus_banner(screen, px, 124, pw, fv)
-            panel_top = 160
+            self._draw_focus_banner(screen, px, panel_top + 2, pw, fv)
+            panel_top += 38
 
         # Grade panel (left) + stat tiles (right)
         y = panel_top
@@ -242,8 +251,7 @@ class SessionSummaryView:
         from dashboard.widgets import design_system as DS
         s = self._s
         g = s["grade"]
-        pygame.draw.rect(screen, DS.PANEL, rect, border_radius=10)
-        pygame.draw.rect(screen, DS.BORDER2, rect, width=1, border_radius=10)
+        DS.draw_chamfered(screen, rect, DS.BORDER2, (0, 0, 26, 0), glass=True)
 
         lbl = self._f_label.render("OVERALL", True, DS.TEXT3)
         screen.blit(lbl, (rect.x + 16, rect.y + 12))
@@ -279,8 +287,7 @@ class SessionSummaryView:
 
     def _draw_stat_tile(self, screen, rect, label, value, color=None):
         from dashboard.widgets import design_system as DS
-        pygame.draw.rect(screen, DS.PANEL, rect, border_radius=10)
-        pygame.draw.rect(screen, DS.BORDER, rect, width=1, border_radius=10)
+        DS.draw_chamfered(screen, rect, DS.BORDER, (0, 14, 0, 14), glass=True)
         lbl = self._f_label.render(label, True, DS.TEXT3)
         val = self._f_stat.render(value, True, color or DS.TEXT)
         screen.blit(lbl, (rect.x + 14, rect.y + 14))
@@ -295,10 +302,8 @@ class SessionSummaryView:
                   else DS.AMBER if met is False else DS.CYAN)
         h = 30
         rect = pygame.Rect(x, y, w, h)
-        pygame.draw.rect(screen, DS.PANEL, rect, border_radius=6)
-        pygame.draw.rect(screen, DS.BORDER, rect, width=1, border_radius=6)
-        pygame.draw.rect(screen, accent, pygame.Rect(x, y, 5, h),
-                         border_top_left_radius=6, border_bottom_left_radius=6)
+        DS.draw_chamfered(screen, rect, DS.BORDER, (0, 12, 0, 0), glass=True)
+        pygame.draw.rect(screen, accent, pygame.Rect(x, y, 5, h))
         cap = self._f_label.render(
             "YOU CHOSE  " + (verdict.get("title") or ""), True, DS.TEXT3)
         cy = y + (h - cap.get_height()) // 2

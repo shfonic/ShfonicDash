@@ -1,6 +1,47 @@
 {
-    "name": "Project Cars 2 Practice / Hotlap",
-    "background": [12, 13, 16],
+    "name": "Project CARS 2 Practice",
+    "skin": "hero",
+    "groups": [
+        {
+            "x": 0,
+            "y": 34,
+            "width": 236,
+            "height": 72,
+            "cut": [
+                0,
+                0,
+                30,
+                0
+            ],
+            "fill": false
+        },
+        {
+            "x": 564,
+            "y": 34,
+            "width": 236,
+            "height": 72,
+            "cut": [
+                0,
+                0,
+                0,
+                30
+            ],
+            "fill": false
+        },
+        {
+            "x": 40,
+            "y": 334,
+            "width": 720,
+            "height": 140,
+            "cut": [
+                24,
+                24,
+                24,
+                24
+            ],
+            "fill": false
+        }
+    ],
     "widgets": [
         {
             "type": "ShiftLightsWidget",
@@ -8,7 +49,7 @@
             "y": 0,
             "width": 800,
             "height": 32,
-            "count": 12
+            "count": 16
         },
         {
             "type": "FlagWidget",
@@ -19,78 +60,87 @@
         },
         {
             "type": "PositionWidget",
-            "x": 0,
-            "y": 32,
-            "width": 100,
-            "height": 78,
+            "x": 6,
+            "y": 38,
+            "width": 112,
+            "height": 64,
             "show_total": true
         },
         {
             "type": "LapCounterWidget",
-            "x": 100,
-            "y": 32,
-            "width": 80,
-            "height": 78
+            "x": 120,
+            "y": 38,
+            "width": 112,
+            "height": 64
+        },
+        {
+            "type": "DeltaWidget",
+            "x": 250,
+            "y": 30,
+            "width": 300,
+            "height": 86,
+            "label": "",
+            "valign": "bottom"
         },
         {
             "type": "LapInfoWidget",
-            "x": 180,
-            "y": 32,
-            "width": 620,
-            "height": 78
+            "x": 568,
+            "y": 38,
+            "width": 228,
+            "height": 64,
+            "columns": [
+                "best",
+                "lap_time"
+            ]
         },
         {
-            "type": "SectorTimesWidget",
+            "type": "FuelWidget",
             "x": 0,
+            "y": 114,
+            "width": 240,
+            "height": 64,
+            "show_laps": true
+        },
+        {
+            "type": "TyreCarWidget",
+            "x": 18,
+            "y": 190,
+            "width": 236,
+            "height": 138,
+            "cold_temp": 70,
+            "hot_temp": 115
+        },
+        {
+            "type": "RevArcWidget",
+            "x": 289,
             "y": 110,
-            "width": 800,
-            "height": 62
-        },
-        {
-            "type": "RPMGaugeWidget",
-            "x": 0,
-            "y": 172,
-            "width": 200,
-            "height": 168
-        },
-        {
-            "type": "GearWidget",
-            "x": 200,
-            "y": 172,
-            "width": 370,
-            "height": 168
-        },
-        {
-            "type": "SpeedWidget",
-            "x": 570,
-            "y": 172,
-            "width": 230,
-            "height": 90,
-            "unit": "km/h"
+            "width": 222,
+            "height": 222,
+            "show_scale": false
         },
         {
             "type": "PedalsWidget",
-            "x": 570,
-            "y": 262,
-            "width": 230,
-            "height": 78
+            "x": 564,
+            "y": 118,
+            "width": 236,
+            "height": 210,
+            "show_values": true,
+            "colour_labels": true,
+            "full_labels": true
         },
         {
-            "type": "TyreWidget",
-            "x": 0,
+            "type": "SectorTimesWidget",
+            "x": 64,
             "y": 340,
-            "width": 200,
-            "height": 140,
-            "show_pressure": true,
-            "cold_temp": 60,
-            "hot_temp": 105
+            "width": 672,
+            "height": 44
         },
         {
             "type": "LapListWidget",
-            "x": 200,
-            "y": 340,
-            "width": 600,
-            "height": 140
+            "x": 64,
+            "y": 390,
+            "width": 672,
+            "height": 80
         }
     ]
 }

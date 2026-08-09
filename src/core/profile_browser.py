@@ -195,8 +195,7 @@ class ProfileBrowser:
         from dashboard.widgets import design_system as DS
         s = self._screen
         rect = pygame.Rect(16, y, self.W - 32, 104)
-        pygame.draw.rect(s, DS.PANEL, rect, border_radius=14)
-        pygame.draw.rect(s, DS.BORDER, rect, width=1, border_radius=14)
+        DS.draw_chamfered(s, rect, DS.BORDER, (0, 0, 26, 0), glass=True)
 
         form = self._form
         letter = form["letter"] if form else "—"
@@ -246,8 +245,7 @@ class ProfileBrowser:
         for i, (caption, big, sub) in enumerate(row):
             x = 16 + i * (tw + self.GAP)
             rect = pygame.Rect(x, y, tw, 84)
-            pygame.draw.rect(s, DS.PANEL2, rect, border_radius=12)
-            pygame.draw.rect(s, DS.BORDER, rect, width=1, border_radius=12)
+            DS.draw_chamfered(s, rect, DS.BORDER, (0, 14, 0, 14), glass=True)
             s.blit(self._f_sub.render(caption, True, DS.TEXT3),
                    (rect.x + 16, rect.y + 12))
             big = _ellipsize(self._f_big, big, tw - 32)
@@ -262,7 +260,6 @@ class ProfileBrowser:
         from dashboard.widgets import design_system as DS
         s = self._screen
         back = self._back_rect()
-        pygame.draw.rect(s, DS.PANEL, back, border_radius=back.height // 2)
         pygame.draw.rect(s, DS.BORDER, back, width=1,
                          border_radius=back.height // 2)
         lbl = self._f_sub.render("‹  MENU", True, DS.TEXT3)

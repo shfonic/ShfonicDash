@@ -233,14 +233,13 @@ class PreSessionView:
             rect = pygame.Rect(x, y, cw, self._CHIP_H)
             selected = (self._selected == c["id"])
             recommended = c.get("recommended")
-            pygame.draw.rect(screen, DS.PANEL, rect, border_radius=8)
             if selected:
                 border, width = DS.CYAN, 2
             elif recommended:
                 border, width = DS.AMBER, 2
             else:
                 border, width = DS.BORDER, 1
-            pygame.draw.rect(screen, border, rect, width=width, border_radius=8)
+            DS.draw_chamfered(screen, rect, border, (0, 12, 0, 12), width=width, glass=True)
             col = (DS.on_panel(DS.CYAN) if selected
                    else DS.on_panel(DS.AMBER) if recommended else DS.TEXT)
             name = self._f_chip.render(c["chip"], True, col)
@@ -276,8 +275,7 @@ class PreSessionView:
     def _draw_grade_panel(self, screen, rect):
         from dashboard.widgets import design_system as DS
         g = self._g
-        pygame.draw.rect(screen, DS.PANEL, rect, border_radius=10)
-        pygame.draw.rect(screen, DS.BORDER2, rect, width=1, border_radius=10)
+        DS.draw_chamfered(screen, rect, DS.BORDER2, (0, 0, 26, 0), glass=True)
         first_visit = not g.get("session_count")
         lbl = self._f_label.render(
             "YOUR FIRST RUN" if first_visit else "IMPROVE GRADE",
@@ -309,8 +307,7 @@ class PreSessionView:
 
     def _draw_stat_tile(self, screen, rect, label, value, color=None):
         from dashboard.widgets import design_system as DS
-        pygame.draw.rect(screen, DS.PANEL, rect, border_radius=10)
-        pygame.draw.rect(screen, DS.BORDER, rect, width=1, border_radius=10)
+        DS.draw_chamfered(screen, rect, DS.BORDER, (0, 14, 0, 14), glass=True)
         lbl = self._f_label.render(label, True, DS.TEXT3)
         val = self._f_stat.render(value, True, color or DS.TEXT)
         screen.blit(lbl, (rect.x + 14, rect.y + 14))

@@ -26,9 +26,11 @@ def _tick(lg, session_type="practice", **kwargs):
 
 def _rows(lg):
     """Close and read the finished file. The session must have completed at
-    least one lap — close() deletes zero-lap files (noise sessions)."""
-    lg.close()
-    with open(lg.active_file, newline="") as f:
+    least one lap — close() deletes zero-lap files (noise sessions). close()
+    returns the path because the logger drops it (a closed file is not the
+    active session any more)."""
+    path = lg.close()
+    with open(path, newline="") as f:
         return list(csv.reader(f))
 
 
@@ -649,6 +651,28 @@ def test_session_with_laps_survives_close(logger):
     path = logger.close()
     import os
     assert path and os.path.exists(path)
+
+
+def test_close_clears_active_file(logger):
+    """A closed session is no longer *active*.
+
+    The logger is shared across the whole menu loop, so a path left behind
+    here is still there when the next game starts — and App reads
+    `active_file` at run start as "the file open before this run". A stale
+    value made the new session's first file look like a rotation, replaying
+    the previous session's summary and debrief over the new session (and
+    appending a second set of D rows to the old CSV).
+    """
+    _tick(logger, lap_number=1, lap_time=5.0)
+    _tick(logger, lap_number=2, lap_time=0.2, last_lap=90.0)
+    path = logger.close()
+    assert path                              # still returned to the caller
+    assert logger.active_file is None        # but no longer "active"
+
+    # Next game, next run: the fresh session must not look like a rotation
+    # away from the previous one.
+    _tick(logger, session_type="qualifying", lap_number=1, lap_time=5.0)
+    assert logger.active_file != path
 
 
 def test_trash_session_moves_file(tmp_path):

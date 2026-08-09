@@ -11,6 +11,92 @@ history remains in git.
 
 ---
 
+## [0.108.4] — The same design language on every screen (2026-08-09)
+
+A themed milestone condensing **v0.106 → 0.108.4** — the redesign reaching the
+screens that aren't dashboards, so the whole app looks like one product. The
+README screenshots are refreshed to match; they had been showing the boxed
+layouts this milestone and the last one replaced.
+
+- **The menu, session summary, pre-session card, debrief, history, trophies,
+  profile and settings all drop their boxes.** Filled panels are replaced by
+  cut-cornered panes, so structure comes from the shape of an edge rather than
+  from a grid of rectangles — the same device the dashboards now use.
+- **Panes are glass, not outlines.** Each one lifts a few percent off the
+  background, brightest along the top edge where light would catch it. A plain
+  1 px outline looked deliberate on the charcoal theme but stark on the
+  high-contrast one; the pane reads correctly on all of them, light and dark.
+- Two things deliberately keep a solid body: the **settings card**, because it
+  floats over a frozen menu and an outline would let the backdrop read through
+  the text, and the **theme swatches**, because the fill *is* the preview.
+  **Unearned trophies** now sit on the bare background while earned ones get
+  the glass pane, so the gallery reads as a collection rather than a grid.
+- **Fixed: the previous session's summary and debrief appearing over a new
+  one.** After finishing a session, starting another — in the same game or a
+  different one — replayed the old session's summary, queued its debrief behind
+  it, and wrote a second set of answers onto the already-finished session. It
+  happened on every session after the first. Finishing a session now properly
+  lets go of it.
+- **Fixed: "NEW BADGE" printing through the summary's stats.** Any session that
+  earned a badge drew the banner straight over the grade card and tiles.
+- **Fixed: buttons wearing two styles at once** — settings controls, filter
+  chips, badge rows and the pre-session focus chip each drew a cut-corner
+  outline with a rounded pill over the top, so a single button showed both
+  edges. There is now a test for this, because it was made four times.
+
+## [0.105.0] — Dashboards that look like the car they're in (2026-08-08)
+
+A themed milestone condensing **v0.97 → 0.105** — the biggest visual change
+since the app was built. A dashboard is no longer only a choice of readouts:
+a car can bring its own **palette, typeface and panel shape**.
+
+- **Car archetypes.** Five new dashboards that are car *types* rather than
+  games — a **classic** road car with ivory dials and chrome bezels, a **JDM
+  tuner** with sunken wells and segment numerals, a **hypercar/EV** that is
+  nearly empty, a **rally** car in gravel olive and safety orange (chosen for
+  daylight, dust and vibration rather than mood), and a **GT/endurance** look.
+  Cars are assigned to an archetype the same way the DeLorean already was.
+- **A hero F1 dashboard**, built from a reference design: one big centre
+  instrument — a segmented rev ring wrapped around the gear, with speed in its
+  open base — the **delta as the headline** above it, and tyre temperatures
+  placed **around a plan view of the car** instead of in a 2×2 grid, so the
+  reading is where the tyre is. It covers race, practice, qualifying and hotlap,
+  for both F1 25 and F1 2026, plus a variant with the spotter radar.
+- **The boxes are gone.** Every dashboard used to be a grid of bordered panels.
+  Layouts now group readouts into soft, cut-cornered regions drawn *behind*
+  frameless widgets, so the screen reads as one connected surface. A dozen
+  widgets can't be made to feel connected by drawing a dozen fainter boxes.
+- **New readouts**: an analogue needle gauge, a rev **scale** with a travelling
+  marker (for road cars, where the redline belongs to the engine whether you're
+  near it or not), a trip meter, a G-force plot, and single-figure blocks for
+  power, torque, boost and top speed.
+- **Forza gets its own dashboard.** Horizon is the one supported title that is
+  mostly *not* about racing, so it now has a performance-oriented layout —
+  boost, power, torque, G-force, top speed and distance — using **four engine
+  and g-load values Forza was already sending and the app was discarding**.
+  Forza Motorsport keeps the race frame, since it is circuit racing.
+- **The circuit map and spotter radar are now in dashboards**, not just built:
+  a north-up full-circuit view with a live car dot, a zoomed player-rotated
+  mini-map for the corner ahead, and a broadcast-style overview view.
+- **Fixed: the spotter radar was mirrored.** A car passing on your right drew
+  on your left. Confirmed and fixed against a live session.
+- **Fixed: the old dashboard loaded first** at the start of a race, and the new
+  one needed a swipe to reach.
+- **Added: a stronger proximity warning** — the threat colour now bleeds in from
+  the edge of the screen the car is on, so it's visible without looking at the
+  radar.
+- **Fixed: alternate dashboard views were unreachable.** Views like the GT3
+  endurance and F1 overview layouts were documented as one swipe away, but the
+  swipe cycle skipped them.
+- **Fixed** along the way: the rev ring's segments were uneven and rough-edged,
+  the Formula Ford LCD tacho's tick marks grew and spaced unevenly, a tall
+  qualifying table showed only two drivers, long driver names were cropped
+  mid-letter, and Project CARS 2 had the wrong dashboard frame entirely — on the
+  wrong premise, as it turned out that it reports tyres and fuel after all.
+- Race layouts **deliberately** don't show sector times. Race sectors are
+  contaminated by traffic, dirty air and tyre age, so the space goes to
+  position, gaps and tyres instead; practice and qualifying keep them.
+
 ## [0.96.1] — Offline app now refreshes edited sessions (2026-07-29)
 
 The offline app's sync treated sessions as fixed once on the device, so a

@@ -1,10 +1,19 @@
-"""Font-loading helpers shared by all widgets."""
+"""Font-loading helpers shared by all widgets.
+
+Typography is the one part of a dashboard *skin* (see skins.py) that cannot
+be swapped at render time: every widget builds its fonts once in its
+constructor. So the active **family** is a module-level setting the dashboard
+sets *before* instantiating its widgets — `set_family()` — rather than
+something pushed around the render loop like the palette.
+"""
 import os
 import pygame
 
 _FONTS_DIR = os.path.join(os.path.dirname(__file__), '..', 'fonts')
 
-# Cache loaded fonts so the same file isn't opened repeatedly
+# Cache loaded fonts so the same file isn't opened repeatedly.
+# Keyed by (family, role, size) — one skin's numerals must never be served
+# from another's cache entry.
 _cache: dict[tuple, pygame.font.Font] = {}
 
 
@@ -35,47 +44,147 @@ _UI_SYSTEM = ['helvetica neue', 'arial', 'roboto', 'ubuntu', 'sans-serif']
 _DIGITAL_FILES = ['DSEG14Classic-Regular.ttf', 'DSEG7Classic-Bold.ttf']
 _DIGITAL_SYSTEM = ['ds-digital', 'digital-7', 'courier new']
 
+# ── Serif — printed dial numerals on a classic instrument face. No serif is
+# bundled (the repo ships only Saira + DSEG), so this role leads with system
+# faces — Georgia/Times on the Mac, DejaVu/Liberation on the Pi — and falls
+# back to Saira so a host with neither still renders something sane.
+_SERIF_SYSTEM = ['georgia', 'times new roman', 'dejavu serif', 'liberation serif',
+                 'freeserif', 'serif']
 
-def _load_from_list(files: list, system_names: list, size: int,
-                    bold: bool = False) -> pygame.font.Font:
-    for fname in files:
-        path = os.path.join(_FONTS_DIR, fname)
-        if os.path.isfile(path):
-            try:
-                return pygame.font.Font(path, size)
-            except Exception:
-                pass
-    for name in system_names:
-        match = pygame.font.match_font(name, bold=bold)
-        if match:
-            try:
-                return pygame.font.Font(match, size)
-            except Exception:
-                pass
+# ── Families ─────────────────────────────────────────────────────────────────
+# A family maps the three loader roles (display / ui / digital) onto font
+# candidates. `prefer_system` flips the search order for that role so a family
+# can reach for a system face ahead of the bundled ones.
+FAMILIES: dict[str, dict] = {
+    # The house style — every dashboard that predates skins uses this.
+    'default': {
+        'display': {'files': _DISPLAY_FILES, 'system': _DISPLAY_SYSTEM, 'bold': True},
+        'ui':      {'files': _UI_FILES,      'system': _UI_SYSTEM},
+        'digital': {'files': _DIGITAL_FILES, 'system': _DIGITAL_SYSTEM},
+    },
+    # Classic road car — printed serif numerals on a dial face, lighter
+    # labels. Never condensed: a 1960s speedo has room to breathe.
+    'classic': {
+        'display': {'files': ['SairaSemiCondensed-SemiBold.ttf'],
+                    'system': _SERIF_SYSTEM, 'prefer_system': True},
+        'ui':      {'files': ['Saira-Variable.ttf'], 'system': _SERIF_SYSTEM,
+                    'prefer_system': True},
+        'digital': {'files': _DIGITAL_FILES, 'system': _DIGITAL_SYSTEM},
+    },
+    # Tuner / retro — segment numerals for the big readouts, but plain
+    # labels: DSEG renders letters poorly and captions must stay readable.
+    # 14-segment, not 7: the display role also draws lap times, and DSEG7
+    # has no glyph for ':' or a minus sign, which mangles "1:31.80" and
+    # every negative delta.
+    'segment': {
+        'display': {'files': ['DSEG14Classic-Regular.ttf'], 'system': _DIGITAL_SYSTEM,
+                    'subst': True},
+        'ui':      {'files': _UI_FILES, 'system': _UI_SYSTEM},
+        'digital': {'files': _DIGITAL_FILES, 'system': _DIGITAL_SYSTEM, 'subst': True},
+    },
+}
+
+DEFAULT_FAMILY = 'default'
+_family = DEFAULT_FAMILY
+
+
+def set_family(name: str | None) -> None:
+    """Select the font family used by subsequently *constructed* widgets.
+
+    Has no effect on widgets that already exist — they hold their fonts.
+    An unknown name (or None) falls back to the house family rather than
+    raising, so a typo in a config costs character, not a crash.
+    """
+    global _family
+    _family = name if name in FAMILIES else DEFAULT_FAMILY
+
+
+def current_family() -> str:
+    return _family
+
+
+def _load_role(role: str, size: int) -> pygame.font.Font:
+    spec = FAMILIES.get(_family, FAMILIES[DEFAULT_FAMILY]).get(role) \
+        or FAMILIES[DEFAULT_FAMILY][role]
+    files = spec.get('files', [])
+    system = spec.get('system', [])
+    bold = spec.get('bold', False)
+
+    subst = spec.get('subst', False)
+
+    sources = [('system', system), ('files', files)] if spec.get('prefer_system') \
+        else [('files', files), ('system', system)]
+
+    for kind, names in sources:
+        for name in names:
+            font = (_try_file(name, size, subst) if kind == 'files'
+                    else _try_system(name, size, bold))
+            if font is not None:
+                return font
     return pygame.font.SysFont(None, size, bold=bold)
 
 
+# DSEG draws a fixed set of segment glyphs and has no U+2212 minus. The house
+# style uses one for negative deltas, so a segment-family dashboard would show
+# tofu on every lap the driver is up on their best — map it to the hyphen the
+# face does have instead.
+_SEGMENT_SUBST = str.maketrans({'−': '-', '–': '-', '—': '-'})
+
+
+class _SubstFont(pygame.font.Font):
+    """Font that rewrites characters its face cannot draw before rendering."""
+
+    def render(self, text, antialias, color, background=None):
+        text = text.translate(_SEGMENT_SUBST)
+        if background is None:
+            return super().render(text, antialias, color)
+        return super().render(text, antialias, color, background)
+
+    def size(self, text):
+        return super().size(text.translate(_SEGMENT_SUBST))
+
+
+def _try_file(fname: str, size: int, subst: bool = False) -> pygame.font.Font | None:
+    path = os.path.join(_FONTS_DIR, fname)
+    if os.path.isfile(path):
+        try:
+            return (_SubstFont if subst else pygame.font.Font)(path, size)
+        except Exception:
+            pass
+    return None
+
+
+def _try_system(name: str, size: int, bold: bool) -> pygame.font.Font | None:
+    match = pygame.font.match_font(name, bold=bold)
+    if match:
+        try:
+            return pygame.font.Font(match, size)
+        except Exception:
+            pass
+    return None
+
+
 def load_display(size: int) -> pygame.font.Font:
-    """Saira Semi Condensed Bold — large numeric readouts."""
-    key = ('display', size)
+    """Large numeric readouts, in the active family."""
+    key = (_family, 'display', size)
     if key not in _cache:
-        _cache[key] = _load_from_list(_DISPLAY_FILES, _DISPLAY_SYSTEM, size, bold=True)
+        _cache[key] = _load_role('display', size)
     return _cache[key]
 
 
 def load_ui(size: int) -> pygame.font.Font:
-    """Saira — labels, chips, secondary text."""
-    key = ('ui', size)
+    """Labels, chips, secondary text, in the active family."""
+    key = (_family, 'ui', size)
     if key not in _cache:
-        _cache[key] = _load_from_list(_UI_FILES, _UI_SYSTEM, size)
+        _cache[key] = _load_role('ui', size)
     return _cache[key]
 
 
 def load_digital(size: int) -> pygame.font.Font:
-    """DSEG 7-segment style — kept for legacy/retro widgets."""
-    key = ('digital', size)
+    """DSEG 7-segment style — retro widgets and the bespoke dashboards."""
+    key = (_family, 'digital', size)
     if key not in _cache:
-        _cache[key] = _load_from_list(_DIGITAL_FILES, _DIGITAL_SYSTEM, size)
+        _cache[key] = _load_role('digital', size)
     return _cache[key]
 
 

@@ -1,0 +1,80 @@
+{
+    "name": "Classic",
+    "skin": "chrome",
+    "widgets": [
+        {
+            "type": "LapInfoWidget",
+            "x": 0,
+            "y": 6,
+            "width": 800,
+            "height": 54
+        },
+        {
+            "type": "DialGaugeWidget",
+            "x": 18,
+            "y": 66,
+            "width": 252,
+            "height": 252,
+            "source": "rpm"
+        },
+        {
+            "type": "GearWidget",
+            "x": 300,
+            "y": 92,
+            "width": 200,
+            "height": 142
+        },
+        {
+            "type": "PositionWidget",
+            "x": 298,
+            "y": 244,
+            "width": 100,
+            "height": 74,
+            "show_total": true
+        },
+        {
+            "type": "LapCounterWidget",
+            "x": 402,
+            "y": 244,
+            "width": 100,
+            "height": 74
+        },
+        {
+            "type": "DialGaugeWidget",
+            "x": 530,
+            "y": 66,
+            "width": 252,
+            "height": 252,
+            "source": "speed",
+            "max_value": 240,
+            "step": 40
+        },
+        {
+            "type": "DialGaugeWidget",
+            "x": 58,
+            "y": 318,
+            "width": 176,
+            "height": 176,
+            "source": "fuel",
+            "label": "",
+            "unit": "FUEL"
+        },
+        {
+            "type": "TyreCarWidget",
+            "x": 262,
+            "y": 326,
+            "width": 232,
+            "height": 148,
+            "cold_temp": 40,
+            "hot_temp": 95,
+            "show_compound": false
+        },
+        {
+            "type": "PedalsWidget",
+            "x": 530,
+            "y": 326,
+            "width": 170,
+            "height": 148
+        }
+    ]
+}

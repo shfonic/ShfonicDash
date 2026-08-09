@@ -10,7 +10,22 @@ class TelemetryData:
     max_rpm: int = 8000
     throttle: float = 0.0        # 0.0–1.0
     brake: float = 0.0           # 0.0–1.0
+    handbrake: float = 0.0       # 0.0–1.0 (Forza; 0.0 where a source has none)
     steer: float = 0.0
+
+    # === ENGINE OUTPUT (Forza; 0.0 where a source has none) ===
+    power_w: float = 0.0         # watts, as Forza reports it — convert at the
+                                 # display edge, not here
+    torque_nm: float = 0.0
+    boost: float = 0.0           # PSI, matching tyre_pressure, so the shared
+                                 # units.convert_pressure() applies. Forza does
+                                 # not document the unit; PSI matches observed
+                                 # magnitudes but is worth confirming against a
+                                 # known turbo car
+
+    # === G-FORCE (Forza; car-local frame, already divided by g) ===
+    g_lat: float = 0.0           # + = pushed right, i.e. turning left
+    g_lon: float = 0.0           # + = accelerating, − = braking
 
     # === ELECTRONICS ===
     drs_available: bool = False
@@ -66,6 +81,13 @@ class TelemetryData:
     total_laps: int = 0
     lap_distance: float = 0.0    # metres around the current lap; negative before
                                  # crossing the S/F line (F1 grid / TT restart run-up)
+    distance_travelled: float = 0.0  # metres covered since the session started —
+                                 # cumulative and never resets at the S/F line, so
+                                 # it is NOT interchangeable with lap_distance. The
+                                 # natural readout for point-to-point driving
+                                 # (rally stages, Horizon road trips), where "how
+                                 # far around the lap" means nothing. 0.0 where a
+                                 # source doesn't provide it.
     corner_cut_warnings: int = 0 # cumulative track-limit warnings this session (F1)
 
     # === SECTORS ===
@@ -103,6 +125,11 @@ class TelemetryData:
     session_type_raw: int = -1   # game-specific raw session id (-1 = not provided);
                                  # logged to session CSVs for empirical mapping work
     session_time_remaining: float = 0.0
+    session_elapsed: float = 0.0 # seconds since the session started. The clock
+                                 # that matches distance_travelled — pairing that
+                                 # cumulative distance with lap_time instead gives
+                                 # a nonsense average speed. 0.0 where a source
+                                 # doesn't provide it.
     game_paused: bool = False    # game is paused or in-menu mid-session
 
     # === WEATHER (session context — logged for cross-session comparison) ===

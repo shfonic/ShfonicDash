@@ -383,11 +383,9 @@ class HistoryBrowser:
         # Game filter chips (only when more than one game has sessions)
         for gid, label, rect in self._filter_rects():
             active = gid == self._game_filter
-            hov_c  = DS.CYAN if active else DS.BORDER
-            pygame.draw.rect(s, DS.PANEL2 if active else DS.PANEL, rect,
-                             border_radius=14)
-            pygame.draw.rect(s, hov_c, rect, width=2 if active else 1,
-                             border_radius=14)
+            DS.draw_chamfered(s, rect, DS.CYAN if active else DS.BORDER,
+                              (0, 18, 0, 18), width=2 if active else 1,
+                              glass=True)
             c = self._f_badge.render(label, True,
                                      DS.CYAN if active else DS.TEXT3)
             s.blit(c, c.get_rect(center=rect.center))
@@ -415,8 +413,7 @@ class HistoryBrowser:
         from sessionlog.parser import format_lap_time
         s    = self._screen
         rect = pygame.Rect(16, y, self.W - 32, self.ROW_H)
-        pygame.draw.rect(s, DS.PANEL, rect, border_radius=10)
-        pygame.draw.rect(s, DS.BORDER, rect, width=1, border_radius=10)
+        DS.draw_chamfered(s, rect, DS.BORDER, (0, 14, 0, 14), glass=True)
 
         stype   = row.get("session_type") or ""
         subtype = row.get("session_subtype") or ""
@@ -424,8 +421,7 @@ class HistoryBrowser:
         badge   = self._f_badge.render(_badge_text(stype, subtype), True, color)
         bw      = max(86, badge.get_width() + 20)
         brect   = pygame.Rect(rect.x + 12, rect.centery - 13, bw, 26)
-        pygame.draw.rect(s, DS.PANEL2, brect, border_radius=13)
-        pygame.draw.rect(s, color, brect, width=1, border_radius=13)
+        DS.draw_chamfered(s, brect, color, (0, 13, 0, 13), glass=True)
         s.blit(badge, badge.get_rect(center=brect.center))
 
         tx    = brect.right + 16
@@ -760,7 +756,6 @@ class HistoryBrowser:
         from dashboard.widgets import design_system as DS
         s = self._screen
         back = self._back_rect()
-        pygame.draw.rect(s, DS.PANEL, back, border_radius=back.height // 2)
         pygame.draw.rect(s, DS.BORDER, back, width=1, border_radius=back.height // 2)
         lbl = self._f_sub.render("‹  BACK" if self._detail else "‹  MENU",
                                  True, DS.TEXT3)
@@ -786,8 +781,7 @@ class HistoryBrowser:
             b  = self._f_badge.render(text, True, color)
             bx = x + t.get_width() + 12
             br = pygame.Rect(bx, back.centery - 12, b.get_width() + 16, 24)
-            pygame.draw.rect(s, DS.PANEL2, br, border_radius=12)
-            pygame.draw.rect(s, color, br, width=1, border_radius=12)
+            DS.draw_chamfered(s, br, color, (0, 12, 0, 12), glass=True)
             s.blit(b, b.get_rect(center=br.center))
         right_edge = self.W - 16
         if self._detail is not None:
@@ -795,7 +789,6 @@ class HistoryBrowser:
             drect = self._delete_rect()
             label = "CONFIRM?" if self._delete_armed else "DELETE"
             color = DS.RED if self._delete_armed else DS.TEXT3
-            pygame.draw.rect(s, DS.PANEL, drect, border_radius=drect.height // 2)
             pygame.draw.rect(s, DS.RED if self._delete_armed else DS.BORDER,
                              drect, width=2 if self._delete_armed else 1,
                              border_radius=drect.height // 2)

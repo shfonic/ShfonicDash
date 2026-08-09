@@ -197,8 +197,21 @@ class FH6Telemetry(TelemetrySource):
             max_rpm=self._rpm_cal.calibrate(int(engine_max_rpm), int(engine_rpm)),
             throttle=round(accel_in / 255.0, 3),
             brake=round(brake_in / 255.0, 3),
+            handbrake=round(handbrake_in / 255.0, 3),
+            power_w=round(power, 1),
+            torque_nm=round(torque, 1),
+            boost=round(boost, 2),
+            # Forza reports acceleration in the car's local frame
+            # (x right, y up, z forward), so these need no rotation.
+            g_lat=round(accel_x / 9.80665, 3),
+            g_lon=round(accel_z / 9.80665, 3),
             steer=round(steer / 127.0, 3),
+            # DistanceTraveled is cumulative for the session, so it maps to
+            # distance_travelled — never lap_distance, which is a position
+            # around one lap and resets at the S/F line.
+            distance_travelled=round(dist, 1),
             lap_time=round(cur_lap, 3),
+            session_elapsed=round(race_time, 3),
             last_lap=round(last_lap, 3),
             best_lap=round(best_lap, 3),
             lap_number=int(lap_num),

@@ -10,6 +10,19 @@ _TREND_INTERVAL = 1.0   # seconds between trend samples
 _TREND_DEADBAND = 0.03  # seconds — gap change smaller than this counts as holding
 
 
+def _draw_arrow(surface, left: int, cy: int, size: int, points_up: bool,
+                colour: tuple) -> int:
+    """Draw a small solid triangle and return the width it occupied."""
+    half_h = size // 2
+    top, bottom = cy - half_h, cy + half_h
+    if points_up:
+        pts = [(left + size // 2, top), (left, bottom), (left + size, bottom)]
+    else:
+        pts = [(left + size // 2, bottom), (left, top), (left + size, top)]
+    pygame.draw.polygon(surface, colour, pts)
+    return size
+
+
 class GapTrend:
     """
     Tracks whether a gap is shrinking, holding or growing.
@@ -93,7 +106,7 @@ class GapWidget(Widget):
         gap  = 4
         row_h = (self.height - gap) // 2
 
-        for i, (arrow, fallback) in enumerate((("▲", "AHEAD"), ("▼", "BEHIND"))):
+        for i, (points_up, fallback) in enumerate(((True, "AHEAD"), (False, "BEHIND"))):
             row_y = self.y + i * (row_h + gap)
             tile  = pygame.Rect(self.x + 4, row_y + 2, self.width - 8, row_h - 4)
             DS.draw_panel2(surface, tile, radius=7)
@@ -103,11 +116,14 @@ class GapWidget(Widget):
             val_color = trend_color(value, self._trends[i].direction,
                                     closing_is_good=(i == 0))
 
-            # Arrow + label left
-            arrow_s = self._lbl_font.render(arrow, True, DS.TEXT4)
+            # Arrow + label left. The UI font has no ▲/▼ glyph — rendering one
+            # gives a tofu box on the Pi — so the marker is drawn, as the
+            # driver-profile screen does for its trend arrow.
+            arrow_w = _draw_arrow(surface, tile.left + 8, tile.centery,
+                                  max(7, self._lbl_font.get_height() // 2),
+                                  points_up, DS.TEXT4)
             label_s = self._lbl_font.render(label, True, DS.TEXT3)
-            surface.blit(arrow_s, (tile.left + 8, tile.centery - arrow_s.get_height() // 2))
-            surface.blit(label_s, (tile.left + 8 + arrow_s.get_width() + 5,
+            surface.blit(label_s, (tile.left + 8 + arrow_w + 5,
                                    tile.centery - label_s.get_height() // 2))
 
             # Value right-aligned

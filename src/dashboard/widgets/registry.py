@@ -20,8 +20,17 @@ from .position     import PositionWidget
 from .lap_counter  import LapCounterWidget
 from .gap          import GapWidget
 from .flag         import FlagWidget
+from .delta              import DeltaWidget
+from .dial_gauge         import DialGaugeWidget
+from .distance           import DistanceWidget
+from .gforce             import GForceWidget
+from .stat               import StatWidget
+from .rev_arc            import RevArcWidget
+from .rev_sweep          import RevSweepWidget
+from .tyre_car           import TyreCarWidget
 from .proximity          import ProximityWidget
 from .spotter            import SpotterWidget
+from .track_map          import TrackMapWidget, MiniMapWidget
 from .aero               import AeroWidget
 from .qualifying_table   import QualifyingTableWidget
 
@@ -42,8 +51,18 @@ REGISTRY: dict[str, type] = {
     'LapCounterWidget':  LapCounterWidget,
     'GapWidget':         GapWidget,
     'FlagWidget':        FlagWidget,
+    'DeltaWidget':            DeltaWidget,
+    'DialGaugeWidget':        DialGaugeWidget,
+    'DistanceWidget':         DistanceWidget,
+    'GForceWidget':           GForceWidget,
+    'StatWidget':             StatWidget,
+    'RevArcWidget':           RevArcWidget,
+    'RevSweepWidget':         RevSweepWidget,
+    'TyreCarWidget':          TyreCarWidget,
     'ProximityWidget':        ProximityWidget,
     'SpotterWidget':          SpotterWidget,
+    'TrackMapWidget':         TrackMapWidget,
+    'MiniMapWidget':          MiniMapWidget,
     'AeroWidget':             AeroWidget,
     'QualifyingTableWidget':  QualifyingTableWidget,
 }

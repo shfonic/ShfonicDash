@@ -1,0 +1,12 @@
+{
+    "name": "F1 Overview",
+    "widgets": [
+        { "type": "LapInfoWidget",     "x": 0,   "y": 0,   "width": 800, "height": 64 },
+        { "type": "TrackMapWidget",    "x": 0,   "y": 68,  "width": 400, "height": 300 },
+        { "type": "MiniMapWidget",     "x": 404, "y": 68,  "width": 180, "height": 300, "range_m": 150 },
+        { "type": "SpotterWidget",     "x": 588, "y": 68,  "width": 212, "height": 300, "range_m": 30 },
+        { "type": "PositionWidget",    "x": 0,   "y": 372, "width": 110, "height": 104, "show_total": true },
+        { "type": "LapCounterWidget",  "x": 114, "y": 372, "width": 110, "height": 104 },
+        { "type": "GapWidget",         "x": 228, "y": 372, "width": 572, "height": 104 }
+    ]
+}

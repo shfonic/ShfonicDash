@@ -23,20 +23,26 @@ def _glow_colors() -> dict:
 
 class ShiftLightsWidget(Widget):
     """
-    Horizontal row of rectangular LED shift lights.
+    Horizontal row of LED shift lights.
     Green (left 40%) → amber (middle 32%) → red (right 28%).
     All LEDs flash blue at redline.
+
+    `style` is `"bar"` (the default segment blocks) or `"round"` — evenly
+    spaced circular lamps, which is what a steering-wheel light strip actually
+    looks like and what the reference design uses.
     """
 
     def __init__(self, x: int, y: int, width: int, height: int,
                  count: int = 15, rpm_start: float = _RPM_START_DEFAULT,
-                 rpm_shift: float = _RPM_SHIFT_DEFAULT):
+                 rpm_shift: float = _RPM_SHIFT_DEFAULT,
+                 style: str = 'bar'):
         super().__init__(x, y, width, height)
         self.rpm       = 0
         self.max_rpm   = 8000
         self.count     = count
         self._rpm_start = rpm_start
         self._rpm_shift = rpm_shift
+        self._round    = (style == 'round')
         self._flash    = False
 
     def update(self, telemetry) -> None:
@@ -50,6 +56,10 @@ class ShiftLightsWidget(Widget):
         self._draw_leds(surface)
 
     def _draw_leds(self, surface: pygame.Surface) -> None:
+        if self._round:
+            self._draw_round_leds(surface)
+            return
+
         n      = self.count
         active = self._active_count()
         glow_colors = _glow_colors()
@@ -93,6 +103,50 @@ class ShiftLightsWidget(Widget):
                 pygame.draw.rect(surface, hl_color, hl, border_radius=2)
             else:
                 pygame.draw.rect(surface, _UNLIT, rect, border_radius=3)
+
+    def _draw_round_leds(self, surface: pygame.Surface) -> None:
+        """Circular lamps, evenly spaced across the full width.
+
+        Spacing is computed from lamp *centres* rather than by packing
+        rectangles, so the row stays symmetric whatever `count` is — an
+        off-centre light strip is obvious at a glance in the cockpit.
+        """
+        n = self.count
+        active = self._active_count()
+        glow_colors = _glow_colors()
+
+        radius = max(3, min(int(self.height * 0.28), self.width // (n * 3)))
+        margin = radius + 6
+        span = max(1, self.width - margin * 2)
+        cy = self.y + self.height // 2
+
+        green_end = int(n * 0.40)
+        amber_end = int(n * 0.72)
+
+        for i in range(n):
+            cx = int(self.x + margin + (span * i / max(1, n - 1)))
+
+            if self._flash:
+                key = 'b'
+            elif i < active:
+                key = 'g' if i < green_end else ('a' if i < amber_end else 'r')
+            else:
+                key = None
+
+            if key is None:
+                pygame.draw.circle(surface, _UNLIT, (cx, cy), radius)
+                pygame.draw.circle(surface, DS.BORDER, (cx, cy), radius, 1)
+                continue
+
+            colour = {'g': DS.GREEN, 'a': DS.AMBER, 'r': DS.RED, 'b': DS.BLUE}[key]
+            glow = glow_colors[key]
+            pygame.draw.circle(surface, glow[0], (cx, cy), radius + 4)
+            pygame.draw.circle(surface, glow[1], (cx, cy), radius + 2)
+            pygame.draw.circle(surface, colour, (cx, cy), radius)
+            # Specular dot, up-left, so the lamp reads as glass not a flat disc.
+            pygame.draw.circle(surface, DS._lerp(colour, (255, 255, 255), 0.55),
+                               (cx - radius // 3, cy - radius // 3),
+                               max(1, radius // 3))
 
     def _rpm_frac(self) -> float:
         if self.max_rpm <= 0:

@@ -7,6 +7,7 @@ from . import design_system as DS
 _RED_GAP    = 0.5
 _ORANGE_GAP = 2.0
 _BAR_H      = 5
+_BAR_SPAN   = 0.46   # of the side panel — the bar sits under its gap figure
 
 
 def _gap_color(gap: float) -> tuple:
@@ -37,9 +38,13 @@ class ProximityWidget(Widget):
         self._total      = 0
         self._session    = ""
 
-        self._gap_font = load_ui(max(14, int(height * 0.44)))
-        self._lbl_font = load_ui(max(9,  int(height * 0.26)))
-        self._pos_font = load_ui(max(11, int(height * 0.34)))
+        # The gap is the number that changes a driver's decisions; the name of
+        # the car ahead is context they already know. Sized accordingly, rather
+        # than the two competing at a similar weight.
+        self._gap_font  = load_ui(max(14, int(height * 0.52)))
+        self._name_font = load_ui(max(10, int(height * 0.30)))
+        self._lbl_font  = load_ui(max(9,  int(height * 0.24)))
+        self._pos_font  = load_ui(max(11, int(height * 0.36)))
 
     def update(self, telemetry) -> None:
         self._gap_ahead  = float(getattr(telemetry, 'gap_ahead',  0.0))
@@ -87,7 +92,7 @@ class ProximityWidget(Widget):
         pos_str  = f"P{pos}" if 1 <= pos <= 99 else "–"
         if name:
             pos_str += f" {name[:3].upper()}"
-        pos_surf = self._pos_font.render(pos_str, True, DS.TEXT3)
+        pos_surf = self._name_font.render(pos_str, True, DS.TEXT3)
         gap_surf = self._gap_font.render(_fmt_gap(gap), True, gap_color)
 
         if facing_right:
@@ -104,13 +109,26 @@ class ProximityWidget(Widget):
                          (div_x, self.y + 4), (div_x, self.y + self.height - 4))
 
     def _draw_bar(self, surface, x, y, w, gap, color, rtl):
-        track = pygame.Rect(x + 4, y, w - 8, _BAR_H)
+        """Proximity bar, sat under the gap figure rather than spanning the
+        whole side.
+
+        The bar restates what the gap number says, so it belongs beneath it:
+        run edge to edge it pulls the eye outward, away from the two figures
+        that actually matter, and the strip stops reading as centred.
+        """
+        track_w = max(40, int(w * _BAR_SPAN))
+        # `rtl` marks the car behind, whose gap is printed on the inner (left)
+        # side; the car ahead has its gap on the right. Follow the number.
+        track_x = x + 4 if rtl else x + w - 4 - track_w
+        track = pygame.Rect(track_x, y, track_w, _BAR_H)
+
         pygame.draw.rect(surface, DS.INSET, track, border_radius=2)
         frac = max(0.0, min(1.0, 1.0 - gap / 5.0)) if gap > 0 else 0
         fw   = int(track.width * frac)
         if fw > 0:
             rx = track.right - fw if rtl else track.left
-            pygame.draw.rect(surface, color, pygame.Rect(rx, y, fw, _BAR_H), border_radius=2)
+            pygame.draw.rect(surface, color, pygame.Rect(rx, y, fw, _BAR_H),
+                             border_radius=2)
 
     def _draw_centre(self, surface, x, w):
         cx = x + w // 2

@@ -10,7 +10,12 @@ from telemetry.base import TelemetrySource, TelemetryData
 log = logging.getLogger("mock")
 
 
-# Per-preset configuration for mock simulation
+# Per-preset configuration for mock simulation.
+#
+# The `classic` / `tuner` / `hypercar` / `rally` presets are car *archetypes*
+# rather than games: they exercise the skinned dashboards (skins.py),
+# whose car_class is assigned to real cars through the Forza slug column in
+# telemetry/forza_cars.csv — the same route the DeLorean takes.
 PRESETS = {
     "gt3": {
         "game": "acc",
@@ -234,6 +239,86 @@ PRESETS = {
         "abs_max": 0,
         "session_type": "race",
     },
+    "classic": {
+        "game": "fh6",
+        "car_class": "classic",
+        "car_name": "Jaguar E-Type",
+        "max_rpm": 6000,
+        "rpm_idle": 700,
+        "max_speed": 240.0,
+        "gear_thresholds": [0, 50, 95, 145, 240],   # 4-speed
+        "fuel_capacity": 100.0,
+        "fuel_per_lap": 5.0,
+        "tyre_compound": "",
+        "tyre_temp_optimal": (70.0, 70.0, 68.0, 68.0),
+        "tyre_temp_cold": (30.0, 30.0, 30.0, 30.0),
+        "tyre_pressure_target": (30.0, 30.0, 29.0, 29.0),
+        "has_ers": False,
+        "has_drs": False,
+        "tc_max": 0,
+        "abs_max": 0,
+        "session_type": "race",
+    },
+    "tuner": {
+        "game": "fh6",
+        "car_class": "tuner",
+        "car_name": "Nissan Skyline GT-R R34",
+        "max_rpm": 8200,
+        "rpm_idle": 850,
+        "max_speed": 270.0,
+        "gear_thresholds": [0, 55, 100, 148, 195, 235, 270],
+        "fuel_capacity": 100.0,
+        "fuel_per_lap": 4.2,
+        "tyre_compound": "",
+        "tyre_temp_optimal": (82.0, 82.0, 84.0, 84.0),
+        "tyre_temp_cold": (35.0, 35.0, 35.0, 35.0),
+        "tyre_pressure_target": (31.0, 31.0, 30.0, 30.0),
+        "has_ers": False,
+        "has_drs": False,
+        "tc_max": 3,
+        "abs_max": 3,
+        "session_type": "race",
+    },
+    "rally": {
+        "game": "fh6",
+        "car_class": "rally",
+        "car_name": "Ford Fiesta RS Rally",
+        "max_rpm": 7800,
+        "rpm_idle": 900,
+        "max_speed": 200.0,
+        "gear_thresholds": [0, 45, 80, 118, 155, 200],   # 5-speed sequential
+        "fuel_capacity": 100.0,
+        "fuel_per_lap": 6.0,
+        "tyre_compound": "",
+        "tyre_temp_optimal": (65.0, 65.0, 63.0, 63.0),   # gravel runs cool
+        "tyre_temp_cold": (25.0, 25.0, 25.0, 25.0),
+        "tyre_pressure_target": (26.0, 26.0, 25.0, 25.0),
+        "has_ers": False,
+        "has_drs": False,
+        "tc_max": 0,
+        "abs_max": 0,
+        "session_type": "race",
+    },
+    "hypercar": {
+        "game": "fh6",
+        "car_class": "hypercar",
+        "car_name": "Rimac Nevera",
+        "max_rpm": 12000,
+        "rpm_idle": 0,
+        "max_speed": 400.0,
+        "gear_thresholds": [0, 120, 400],   # single-speed EV — one long pull
+        "fuel_capacity": 100.0,
+        "fuel_per_lap": 6.0,
+        "tyre_compound": "",
+        "tyre_temp_optimal": (85.0, 85.0, 85.0, 85.0),
+        "tyre_temp_cold": (35.0, 35.0, 35.0, 35.0),
+        "tyre_pressure_target": (33.0, 33.0, 33.0, 33.0),
+        "has_ers": True,     # drives the CHARGE dial
+        "has_drs": False,
+        "tc_max": 5,
+        "abs_max": 5,
+        "session_type": "race",
+    },
 }
 
 # F1 driver last names for mock qualifying leaderboard (20-car grid)
@@ -351,6 +436,10 @@ LAP_TIMES = {
     "fh6": 88.0,
     "gt7": 100.0,
     "delorean": 95.0,
+    "classic": 105.0,
+    "tuner": 92.0,
+    "hypercar": 84.0,
+    "rally": 118.0,
 }
 
 
@@ -670,6 +759,21 @@ class MockTelemetry(TelemetrySource):
                 max_rpm=max_rpm,
                 throttle=round(throttle, 3),
                 brake=round(brake, 3),
+                # Only the rally archetype shows a handbrake bar; a short pull
+                # every few seconds is enough to prove the widget lights up.
+                handbrake=round(max(0.0, math.sin(now * 0.9) - 0.85) * 6.0, 3),
+                # Engine output and g-load — Forza reports these, and the road
+                # dashboards are built on them, so the mock has to move them or
+                # those layouts demo as a wall of zeroes.
+                power_w=round(rpm / max(1, max_rpm) * throttle * 260_000, 0),
+                torque_nm=round(180 + throttle * 320 *
+                                (1.0 - abs(rpm / max(1, max_rpm) - 0.6)), 1),
+                boost=round(max(0.0, throttle * 18.0 *
+                                (rpm / max(1, max_rpm))), 2),
+                # Lateral load follows the synthetic circuit's curvature;
+                # longitudinal follows throttle against brake.
+                g_lat=round(math.sin(u * 2.0 * math.pi * 3.0) * 1.15, 3),
+                g_lon=round(throttle * 0.9 - brake * 1.4, 3),
                 steer=round(math.sin(now * 0.3) * 0.4, 3),
                 # Electronics
                 drs_available=drs_available,
@@ -696,6 +800,13 @@ class MockTelemetry(TelemetrySource):
                 lap_number=lap_number,
                 total_laps=total_laps,
                 lap_distance=round(lap_distance, 1),
+                # Cumulative across every completed lap plus the current one —
+                # the point-to-point reading a rally trip meter shows.
+                distance_travelled=round(
+                    max(0, lap_number - 1) * _TRACK_LENGTH + lap_distance, 1),
+                # Paired clock — the elapsed span distance_travelled covers.
+                session_elapsed=round(
+                    max(0, lap_number - 1) * estimated_lap + lap_time, 3),
                 # World position
                 pos_x=round(pos_x, 2),
                 pos_y=round(pos_y, 2),

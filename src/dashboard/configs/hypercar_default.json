@@ -1,0 +1,12 @@
+{
+    "name": "Hypercar",
+    "skin": "minimal",
+    "widgets": [
+        { "type": "ShiftLightsWidget", "x": 0,   "y": 0,   "width": 800, "height": 24, "count": 20 },
+        { "type": "GearWidget",        "x": 40,  "y": 60,  "width": 200, "height": 240 },
+        { "type": "SpeedWidget",       "x": 240, "y": 60,  "width": 320, "height": 240 },
+        { "type": "DialGaugeWidget",   "x": 566, "y": 56,  "width": 220, "height": 220, "source": "ers", "label": "CHARGE" },
+        { "type": "LapInfoWidget",     "x": 40,  "y": 312, "width": 720, "height": 80 },
+        { "type": "FuelWidget",        "x": 40,  "y": 400, "width": 720, "height": 72, "show_laps": true }
+    ]
+}

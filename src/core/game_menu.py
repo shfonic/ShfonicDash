@@ -36,6 +36,18 @@ def _sync_palette() -> None:
     TEXT, TEXT2, TEXT3, TEXT4 = DS.TEXT, DS.TEXT2, DS.TEXT3, DS.TEXT4
 
 
+
+def _chamfer(screen, rect: pygame.Rect, stroke, cut, fill=None, width=1):
+    """Chamfered panel — see `design_system.draw_chamfered`.
+
+    A rectangle with four right angles reads as a box however soft its fill,
+    so the menu's surfaces are cut and outlined rather than filled. Kept as a
+    thin local name because it is used on nearly every line of this screen.
+    """
+    DS.draw_chamfered(screen, rect, stroke, cut, fill=fill, width=width,
+                      glass=True)
+
+
 _GAMES = [
     {
         "id": "f1_25",
@@ -568,9 +580,8 @@ class GameMenu:
         rect = self._continue_rect()
         game = self._home["game"] if self._home else None
         active = hovered in ("_continue", "_start")
-        pygame.draw.rect(self._screen, PANEL, rect, border_radius=16)
-        pygame.draw.rect(self._screen, BORDER2 if active else BORDER, rect,
-                         width=1, border_radius=16)
+        _chamfer(self._screen, rect, BORDER2 if active else BORDER,
+                 (0, 0, 30, 0))
         # top-right chevron → the SELECT GAME picker
         self._draw_corner_chevron(pygame.Rect(rect.right - 42, rect.y + 14, 28, 28))
 
@@ -630,9 +641,8 @@ class GameMenu:
         card is a button that opens the deep PROFILE screen."""
         from core import avatar_render
         rect = self._profile_card_rect()
-        pygame.draw.rect(self._screen, PANEL, rect, border_radius=16)
-        pygame.draw.rect(self._screen, BORDER2 if active else BORDER, rect,
-                         width=1, border_radius=16)
+        _chamfer(self._screen, rect, BORDER2 if active else BORDER,
+                 (0, 0, 0, 30))
         # Avatar top-right (replaces the corner chevron); name-as-title once
         # the companion has synced a profile, else the "DRIVER PROFILE" label.
         prof = self._profile_config()
@@ -701,8 +711,7 @@ class GameMenu:
         for i, (cap, big, sub) in enumerate(tiles[:4]):
             x = _PAD_X + i * (tw + 12)
             rect = pygame.Rect(x, _REC_Y, tw, _REC_H)
-            pygame.draw.rect(self._screen, PANEL2, rect, border_radius=12)
-            pygame.draw.rect(self._screen, BORDER, rect, width=1, border_radius=12)
+            _chamfer(self._screen, rect, BORDER, (0, 14, 0, 14))
             self._screen.blit(self._fit_text(self._font_detail, cap, tw - 24, TEXT3),
                               (rect.x + 12, rect.y + 10))
             self._screen.blit(self._fit_text(self._font_big, big, tw - 24, TEXT),
@@ -725,9 +734,9 @@ class GameMenu:
         armed = self._record_armed
         active = armed or hovered
         r = rect.height // 2
-        pygame.draw.rect(self._screen, PANEL2 if active else PANEL, rect, border_radius=r)
-        pygame.draw.rect(self._screen, RED if armed else BORDER, rect,
-                         width=1, border_radius=r)
+        pygame.draw.rect(self._screen,
+                         RED if armed else (BORDER2 if active else BORDER),
+                         rect, width=1, border_radius=r)
         text = "REC" if armed else "RECORD"
         lbl = self._font_exit.render(text, True, TEXT2 if active else TEXT4)
         if armed:
@@ -755,8 +764,8 @@ class GameMenu:
             return
         on = self._share_logs
         r  = rect.height // 2
-        pygame.draw.rect(self._screen, PANEL2 if hovered else PANEL, rect, border_radius=r)
-        pygame.draw.rect(self._screen, GREEN if on else BORDER, rect, width=1, border_radius=r)
+        pygame.draw.rect(self._screen, GREEN if on else (BORDER2 if hovered else BORDER),
+                         rect, width=1, border_radius=r)
 
         cy = rect.centery
         pygame.draw.circle(self._screen, GREEN if on else TEXT4, (rect.x + 16, cy), 4)
@@ -788,7 +797,6 @@ class GameMenu:
         if not rect.width:
             return
         r = rect.height // 2
-        pygame.draw.rect(self._screen, PANEL2 if hovered else PANEL, rect, border_radius=r)
         pygame.draw.rect(self._screen, AMBER if hovered else BORDER, rect,
                          width=1, border_radius=r)
         # Mini QR icon: three finder squares.
@@ -952,12 +960,10 @@ class GameMenu:
                     rect.x - expand, rect.y - expand,
                     rect.width + expand * 2, rect.height + expand * 2,
                 )
-                pygame.draw.rect(self._screen, _lerp(PANEL, color, alpha),
+                pygame.draw.rect(self._screen, _lerp(BG, color, alpha),
                                  gr, border_radius=radius + expand)
 
-        pygame.draw.rect(self._screen, PANEL, rect, border_radius=radius)
-        pygame.draw.rect(self._screen, color if active else BORDER,
-                         rect, width=1, border_radius=radius)
+        _chamfer(self._screen, rect, color if active else BORDER, (0, 20, 0, 20))
 
         self._draw_button_content(game, rect, disabled)
 
@@ -1026,10 +1032,11 @@ class GameMenu:
             y += surf.get_height() + gap
 
     def _draw_pill_btn(self, rect: pygame.Rect, text: str, active: bool):
-        bg = PANEL2 if active else PANEL
+        # Outline only. A filled pill is a box; the ring alone still reads as
+        # a tap target, and hover brightens the ring rather than the fill.
         border = BORDER2 if active else BORDER
-        pygame.draw.rect(self._screen, bg, rect, border_radius=rect.height // 2)
-        pygame.draw.rect(self._screen, border, rect, width=1, border_radius=rect.height // 2)
+        pygame.draw.rect(self._screen, border, rect, width=1,
+                         border_radius=rect.height // 2)
         label = self._font_exit.render(text, True, TEXT3 if active else TEXT4)
         self._screen.blit(label, label.get_rect(center=rect.center))
 
@@ -1228,10 +1235,9 @@ class GameMenu:
                 gr = rect.inflate(expand * 2, expand * 2)
                 pygame.draw.rect(self._screen, _lerp(BG, AMBER, alpha),
                                  gr, border_radius=radius + expand)
-        pygame.draw.rect(self._screen, PANEL2 if hovered else PANEL,
-                         rect, border_radius=radius)
-        pygame.draw.rect(self._screen, AMBER if data["celebrate"] else BORDER,
-                         rect, width=1, border_radius=radius)
+        _chamfer(self._screen, rect,
+                 AMBER if data["celebrate"] else (BORDER2 if hovered else BORDER),
+                 22, fill=_lerp(BG, AMBER, 0.05) if data["celebrate"] else None)
 
         self._draw_ms_icon(data["icon"], rect.x + 36, rect.centery)
 

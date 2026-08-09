@@ -1,0 +1,84 @@
+{
+    "name": "Tuner",
+    "skin": "neon",
+    "groups": [
+        {
+            "x": 8,
+            "y": 258,
+            "width": 784,
+            "height": 70,
+            "cut": 20,
+            "fill": false,
+            "edges": [
+                "top",
+                "bottom"
+            ]
+        }
+    ],
+    "widgets": [
+        {
+            "type": "ShiftLightsWidget",
+            "x": 0,
+            "y": 0,
+            "width": 800,
+            "height": 26,
+            "count": 14
+        },
+        {
+            "type": "DialGaugeWidget",
+            "x": 14,
+            "y": 32,
+            "width": 220,
+            "height": 220,
+            "source": "rpm"
+        },
+        {
+            "type": "GearWidget",
+            "x": 250,
+            "y": 52,
+            "width": 200,
+            "height": 180
+        },
+        {
+            "type": "SpeedWidget",
+            "x": 470,
+            "y": 44,
+            "width": 320,
+            "height": 200
+        },
+        {
+            "type": "LapInfoWidget",
+            "x": 8,
+            "y": 260,
+            "width": 784,
+            "height": 66
+        },
+        {
+            "type": "TyreCarWidget",
+            "x": 24,
+            "y": 334,
+            "width": 250,
+            "height": 142,
+            "cold_temp": 40,
+            "hot_temp": 100,
+            "show_compound": false
+        },
+        {
+            "type": "FuelWidget",
+            "x": 296,
+            "y": 352,
+            "width": 230,
+            "height": 66,
+            "show_laps": true
+        },
+        {
+            "type": "PedalsWidget",
+            "x": 552,
+            "y": 334,
+            "width": 230,
+            "height": 142,
+            "show_values": true,
+            "colour_labels": true
+        }
+    ]
+}

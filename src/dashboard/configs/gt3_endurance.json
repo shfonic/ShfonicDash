@@ -1,0 +1,17 @@
+{
+    "name": "GT3 Endurance",
+    "skin": "bosch",
+    "widgets": [
+        { "type": "ShiftLightsWidget", "x": 0,   "y": 0,   "width": 800, "height": 32, "count": 20 },
+        { "type": "PositionWidget",    "x": 0,   "y": 32,  "width": 90,  "height": 78, "show_total": true },
+        { "type": "LapCounterWidget",  "x": 90,  "y": 32,  "width": 80,  "height": 78 },
+        { "type": "LapInfoWidget",     "x": 170, "y": 32,  "width": 630, "height": 78 },
+        { "type": "SpeedWidget",       "x": 0,   "y": 112, "width": 270, "height": 94 },
+        { "type": "RPMGaugeWidget",    "x": 0,   "y": 210, "width": 270, "height": 92 },
+        { "type": "GearWidget",        "x": 274, "y": 112, "width": 252, "height": 190 },
+        { "type": "TyreWidget",        "x": 530, "y": 112, "width": 270, "height": 190, "show_pressure": true, "cold_temp": 60, "hot_temp": 105 },
+        { "type": "SectorTimesWidget", "x": 0,   "y": 304, "width": 800, "height": 52 },
+        { "type": "FuelWidget",        "x": 0,   "y": 358, "width": 800, "height": 70, "show_laps": true },
+        { "type": "ProximityWidget",   "x": 0,   "y": 430, "width": 800, "height": 50 }
+    ]
+}

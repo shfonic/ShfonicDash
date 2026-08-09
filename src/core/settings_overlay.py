@@ -440,8 +440,7 @@ class SettingsOverlay:
 
         # Card
         card = pygame.Rect(_CX, _CY, _CW, _CH)
-        pygame.draw.rect(screen, DS.PANEL, card, border_radius=12)
-        pygame.draw.rect(screen, DS.BORDER2, card, width=1, border_radius=12)
+        DS.draw_chamfered(screen, card, DS.BORDER2, (0, 26, 0, 26), fill=DS.PANEL)
 
         px   = _CX + _PAD
         tabs = _TABS_MENU if in_menu else _TABS_BASE
@@ -451,9 +450,9 @@ class SettingsOverlay:
             rect      = rects[f"tab:{tab_id}"]
             is_active = tab_id == active_tab
             is_hov    = hovered == f"tab:{tab_id}"
-            pygame.draw.rect(screen, DS.PANEL2, rect, border_radius=6)
             border_c = DS.CYAN if is_active else (DS.BORDER2 if is_hov else DS.BORDER)
-            pygame.draw.rect(screen, border_c, rect, width=2 if is_active else 1, border_radius=6)
+            DS.draw_chamfered(screen, rect, border_c, (0, 10, 0, 10),
+                              width=2 if is_active else 1, glass=True)
             text_c = DS.on_panel(DS.CYAN) if is_active else DS.TEXT3
             s = self._font_btn.render(label, True, text_c)
             screen.blit(s, s.get_rect(center=rect.center))
@@ -597,8 +596,8 @@ class SettingsOverlay:
                 continue
             rect   = rects[key]
             is_hov = hovered == key
-            pygame.draw.rect(screen, DS.PANEL2, rect, border_radius=6)
-            pygame.draw.rect(screen, color if is_hov else DS.BORDER, rect, width=1, border_radius=6)
+            DS.draw_chamfered(screen, rect, color if is_hov else DS.BORDER,
+                              (0, 12, 0, 12), glass=True)
             s = self._font_btn.render(label, True, color if is_hov else DS.TEXT3)
             screen.blit(s, s.get_rect(center=rect.center))
 
@@ -606,36 +605,33 @@ class SettingsOverlay:
 
     def _draw_toggle(self, screen, rect, on, hovered):
         from dashboard.widgets import design_system as DS
-        r = rect.height // 2
+        cut = (0, 12, 0, 12)
         if on:
-            pygame.draw.rect(screen, DS.CYAN, rect, border_radius=r)
+            DS.draw_chamfered(screen, rect, DS.CYAN, cut, fill=DS.CYAN)
             ts = self._font_btn.render("ON", True, DS.INK)
         else:
-            pygame.draw.rect(screen, DS.PANEL2, rect, border_radius=r)
-            border_c = DS.BORDER2 if hovered else DS.BORDER
-            pygame.draw.rect(screen, border_c, rect, width=1, border_radius=r)
+            DS.draw_chamfered(screen, rect, DS.BORDER2 if hovered else DS.BORDER,
+                              cut, glass=True)
             ts = self._font_btn.render("OFF", True, DS.TEXT3)
         screen.blit(ts, ts.get_rect(center=rect.center))
 
     def _draw_rebuild_btn(self, screen, rect, state: str, count: int, hovered: bool):
         from dashboard.widgets import design_system as DS
-        pygame.draw.rect(screen, DS.PANEL2, rect, border_radius=6)
         if state == "done":
-            pygame.draw.rect(screen, DS.BORDER, rect, width=1, border_radius=6)
+            border = DS.BORDER
             label = ("1 SESSION INDEXED" if count == 1
                      else f"{count} SESSIONS INDEXED")
             color = DS.TEXT3
         else:
-            pygame.draw.rect(screen, DS.CYAN if hovered else DS.BORDER, rect,
-                             width=1, border_radius=6)
+            border = DS.CYAN if hovered else DS.BORDER
             label, color = "REBUILD SESSION INDEX", (DS.on_panel(DS.CYAN) if hovered else DS.TEXT3)
+        DS.draw_chamfered(screen, rect, border, (0, 12, 0, 12), glass=True)
         s = self._font_btn.render(label, True, color)
         screen.blit(s, s.get_rect(center=rect.center))
 
     def _draw_setup_btn(self, screen, rect, state: str, msg: str, hovered: bool):
         """Build/rebuild the offline phone app (runs setup_offline.py)."""
         from dashboard.widgets import design_system as DS
-        pygame.draw.rect(screen, DS.PANEL2, rect, border_radius=6)
         if state == "working":
             border, label, color = DS.CYAN, "WORKING…", DS.on_panel(DS.CYAN)
         elif state == "done":
@@ -648,7 +644,7 @@ class SettingsOverlay:
             border = DS.CYAN if hovered else DS.BORDER
             label = "SET UP / REBUILD OFFLINE APP"
             color = DS.on_panel(DS.CYAN) if hovered else DS.TEXT3
-        pygame.draw.rect(screen, border, rect, width=1, border_radius=6)
+        DS.draw_chamfered(screen, rect, border, (0, 12, 0, 12), glass=True)
         s = self._font_btn.render(label, True, color)
         screen.blit(s, s.get_rect(center=rect.center))
 
@@ -671,13 +667,10 @@ class SettingsOverlay:
     def _draw_window_btn(self, screen, rect, label: str, is_active: bool, hovered: bool):
         from dashboard.widgets import design_system as DS
         r = 8
-        pygame.draw.rect(screen, DS.PANEL2, rect, border_radius=r)
-        if is_active:
-            pygame.draw.rect(screen, DS.CYAN, rect, width=2, border_radius=r)
-        elif hovered:
-            pygame.draw.rect(screen, DS.BORDER2, rect, width=1, border_radius=r)
-        else:
-            pygame.draw.rect(screen, DS.BORDER, rect, width=1, border_radius=r)
+        colour, width = ((DS.CYAN, 2) if is_active
+                         else (DS.BORDER2, 1) if hovered else (DS.BORDER, 1))
+        DS.draw_chamfered(screen, rect, colour, (0, 12, 0, 12),
+                          width=width, glass=True)
         text_c = DS.TEXT if is_active else DS.TEXT3
         s = self._font_btn.render(label, True, text_c)
         screen.blit(s, s.get_rect(center=rect.center))
@@ -690,13 +683,10 @@ class SettingsOverlay:
         """Compact segmented-control button (web-companion off/menu/always)."""
         from dashboard.widgets import design_system as DS
         r = 7
-        pygame.draw.rect(screen, DS.PANEL2, rect, border_radius=r)
-        if is_active:
-            pygame.draw.rect(screen, DS.CYAN, rect, width=2, border_radius=r)
-        elif hovered:
-            pygame.draw.rect(screen, DS.BORDER2, rect, width=1, border_radius=r)
-        else:
-            pygame.draw.rect(screen, DS.BORDER, rect, width=1, border_radius=r)
+        colour, width = ((DS.CYAN, 2) if is_active
+                         else (DS.BORDER2, 1) if hovered else (DS.BORDER, 1))
+        DS.draw_chamfered(screen, rect, colour, (0, 10, 0, 10),
+                          width=width, glass=True)
         s = self._font_label.render(label, True, DS.TEXT if is_active else DS.TEXT3)
         screen.blit(s, s.get_rect(center=rect.center))
 
@@ -754,7 +744,8 @@ class SettingsOverlay:
         is_active = theme_id == active_id
         r         = 8
 
-        pygame.draw.rect(screen, preset["PANEL"], rect, border_radius=r)
+        DS.draw_chamfered(screen, rect, preset["BORDER"], (0, 12, 0, 12),
+                          fill=preset["PANEL"])
 
         sw_rect = pygame.Rect(rect.x + 8, rect.y + 10, rect.width - 16, 16)
         pygame.draw.rect(screen, preset["BG"], sw_rect, border_radius=3)
@@ -772,20 +763,15 @@ class SettingsOverlay:
         else:
             pygame.draw.circle(screen, preset["BORDER2"], (rect.centerx, dot_y), 3, 1)
 
-        if is_active:
-            pygame.draw.rect(screen, DS.CYAN, rect, width=2, border_radius=r)
-        elif hovered:
-            pygame.draw.rect(screen, DS.BORDER2, rect, width=1, border_radius=r)
-        else:
-            pygame.draw.rect(screen, preset["BORDER"], rect, width=1, border_radius=r)
+        if is_active or hovered:
+            DS.draw_chamfered(screen, rect, DS.CYAN if is_active else DS.BORDER2,
+                              (0, 12, 0, 12), width=2 if is_active else 1)
 
     def _draw_units_btn(self, screen, rect, sys_id, active_id, hovered):
         from dashboard.widgets import design_system as DS
         preset    = units.UNIT_SYSTEMS[sys_id]
         is_active = sys_id == active_id
         r         = 10
-
-        pygame.draw.rect(screen, DS.PANEL2, rect, border_radius=r)
 
         title_s = self._font_hdr.render(preset["name"], True, DS.TEXT if is_active else DS.TEXT3)
         screen.blit(title_s, title_s.get_rect(midtop=(rect.centerx, rect.y + 18)))
@@ -809,12 +795,9 @@ class SettingsOverlay:
         else:
             pygame.draw.circle(screen, DS.BORDER2, (rect.centerx, dot_y), 3, 1)
 
-        if is_active:
-            pygame.draw.rect(screen, DS.CYAN, rect, width=2, border_radius=r)
-        elif hovered:
-            pygame.draw.rect(screen, DS.BORDER2, rect, width=1, border_radius=r)
-        else:
-            pygame.draw.rect(screen, DS.BORDER, rect, width=1, border_radius=r)
+        colour, width = ((DS.CYAN, 2) if is_active
+                         else (DS.BORDER2, 1) if hovered else (DS.BORDER, 1))
+        DS.draw_chamfered(screen, rect, colour, (0, 14, 0, 14), width=width)
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────

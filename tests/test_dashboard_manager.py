@@ -47,3 +47,32 @@ def test_results_banner_renders():
     # Back on track (race restart) — banner gone
     mgr.update(TelemetryData(session_type="race", finish_status=""))
     assert mgr._results_state is None
+
+
+# ── swipe cycle ──────────────────────────────────────────────────────────────
+
+def test_swipe_cycle_includes_alternate_views():
+    """Alternate views are never auto-selected, so swiping is the only way to
+    reach them — a session-name whitelist silently hid every one."""
+    import os
+    from core.dashboard_manager import _configs_for_class
+
+    names = [os.path.basename(p) for p in _configs_for_class("gt3")]
+    assert "gt3_endurance.json" in names
+    assert "gt3_race.json" in names
+
+    names = [os.path.basename(p) for p in _configs_for_class("formula1")]
+    assert "formula1_overview.json" in names
+
+
+def test_swipe_cycle_excludes_sub_namespaced_classes():
+    """formula1_2026 is its own car class; its configs share the formula1_
+    prefix but must never appear in formula1's cycle."""
+    import os
+    from core.dashboard_manager import _configs_for_class
+
+    names = [os.path.basename(p) for p in _configs_for_class("formula1")]
+    assert not any(n.startswith("formula1_2026") for n in names)
+
+    names = [os.path.basename(p) for p in _configs_for_class("formula1_2026")]
+    assert "formula1_2026_race.json" in names

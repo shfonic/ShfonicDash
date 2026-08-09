@@ -21,22 +21,25 @@ New readouts and layouts for the live cockpit view:
 - **Engine temps & warnings** — water/oil temperature bars that flash over threshold.
 - **Car settings** — brake bias, differential, engine map and assist grid.
 - **Flag / race status** — colour-matched banner with flash for yellow and red.
-- **G-force** — lateral/longitudinal readout or a 2D dot-in-circle plot.
 - **Speed trap** — per-lap peak speed plus a short history for setup comparison.
 - **Mini-sector colouring** — per-mini-sector purple/green/yellow split timing.
-- **Tyre widget upgrades** — PSI in the tyre grid and a top-down car-outline variant.
 - **Tyre wear trend** — projected laps left on the current set from recent wear.
-- **Position & gaps redesign** — large position block with ahead/behind gap rows.
 - **Rival strip** — gap to P1 and to a chosen target position in practice/quali.
 - **Personal best flash** — full-screen celebration when a new PB lap is set.
 
-### Visual refinement pass
+### Visual refinement pass ✅ (cockpit retune outstanding)
 
-- Audit every dashboard for alignment, symmetry, consistent padding and font scale.
-- Confirm all dashboards use theme colours (no hardcoded values) and read well
-  side by side.
-- Retune theme presets against the real 7" panel; add a brighter/high-contrast
-  option if the current set reads too dark in the cockpit.
+The 0.105 and 0.108 milestones covered this. Every dashboard was rebuilt around
+cut-cornered regions instead of bordered panels, cars gained their own skins,
+and the same treatment was carried across the menu, summary, debrief, history,
+trophies, profile and settings so the whole app matches. G-force, the top-down
+tyre plan and the position/gap redesign shipped as part of it.
+
+Still open:
+- **Retune against the real 7" panel.** The glass panes and region outlines were
+  both tuned on a desktop display, and the cockpit is a different viewing
+  environment — angle, brightness, daylight.
+- **Font size (Small/Medium/Large)** reflow for the non-dashboard screens.
 
 ---
 
@@ -45,12 +48,14 @@ New readouts and layouts for the live cockpit view:
 Building on the driver-controlled track recorder (drive the circuit once to
 capture edges, racing line, sectors and pit lane into a reusable map):
 
-- **Track map widget** — north-up full-circuit overview with a live car dot and
-  sector colouring, and the whole field once opponent positions are plotted.
-- **Mini-map widget** — a zoomed, player-rotated radar that always points "up",
-  showing nearby cars around you.
-- **Broadcast-style race overview** — a full-screen view pairing the circuit map
-  with a live-timing standings panel that reorders as positions change.
+- **Track map widget** ✅ — north-up full-circuit overview with a live car dot,
+  shipped in 0.97. Still to come: sector colouring, and the whole field once
+  opponent positions are plotted.
+- **Mini-map widget** ✅ — a zoomed, player-rotated slice of track that always
+  points "up", shipped in 0.97. Nearby cars are still to be drawn on it.
+- **Broadcast-style race overview** — first cut shipped as the F1 overview view
+  (circuit map, mini-map and spotter radar together); the live-timing standings
+  panel that reorders as positions change is still to come.
 - **Fastest-line heatmap** — colour the racing line by speed to reveal braking
   points and corner-exit speed across a stint.
 - **Incident replay markers** — overlay penalties, off-tracks and invalidated
@@ -69,9 +74,11 @@ capture edges, racing line, sectors and pit lane into a reusable map):
   collision so incident notes can describe the *kind* of contact as fact, not
   a guess.
 
-The spotter radar (top-down "where are they" view) is shipped; remaining work is
-placing it in dashboard configs and adding a text CLEAR / CAR LEFT / CAR RIGHT
-readout.
+The spotter radar (top-down "where are they" view) is shipped and now placed in
+dashboard views, with the threat colour bleeding in from the edge of the screen
+the car is on so it registers without looking at the radar. Remaining work is a
+text CLEAR / CAR LEFT / CAR RIGHT readout, and support beyond F1 — the radar
+needs opponent world positions, which only F1 currently reports.
 
 ---
 
@@ -134,6 +141,39 @@ session types:
   deltas, blue flags, car-alongside, pit window) so you never glance away from the
   track. The Xbox headset can pair to the console and the Pi at once, making this
   practical.
+
+### Event capture — the driver as the sensor
+
+ACC and Assetto Corsa broadcast no telemetry on Xbox, and neither do most other
+console titles. The companion's screenshot import already recovers the *results*
+of those sessions — lap times, positions — but a lap time says nothing about the
+lap. This is the other half: a dashboard of large touch buttons you tap as
+things happen (contact, spin, track limits, lock-up, mistake, good lap), giving
+those sessions the qualitative record a screenshot cannot.
+
+It is worth having even where telemetry does exist. No game reports "I got that
+entry wrong", and that is often the thing worth reviewing.
+
+The design problem is joining the two halves. With no telemetry there is no
+speed and no lap distance, so a press captures a moment in *time*, not a window
+of data — the lap it belongs to has to be worked out when the screenshot import
+arrives. Under consideration:
+
+- A single **GO** tap as the session starts (one tap, but out-laps and pit time
+  accumulate drift, so a press near a lap boundary can land on the wrong lap),
+  or a **LAP** tap at each start/finish crossing (exact, but a lot to ask during
+  a race — probably right for hotlapping, wrong for a stint).
+- Either way, a **reconcile step** afterwards: show the events on a lap timeline
+  and let you drag one onto the neighbouring lap. No anchor is exact, so this is
+  the fallback in every case.
+- Presses are retroactive by nature — you tap a second or two *after* the moment
+  — so a small fixed lead is subtracted, with the raw press time kept so that
+  offset can be retuned later.
+
+Markers are written as their own small sidecar file rather than as a session, so
+they never appear in your history, records or trophies as a phantom session with
+no laps. The companion fetches them at import time and merges them into the
+session it builds from the screenshots.
 
 ### Web companion ✅ + offline PWA ✅
 

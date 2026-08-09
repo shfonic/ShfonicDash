@@ -81,8 +81,25 @@ document their formats, for making third-party dashboards like this possible.
 
 Each car class gets its own layout (e.g. GT3, GT4, F1, F2, Formula Ford), and
 each switches automatically between practice/qualifying and race configs based
-on the live session type. A car can also have a fully custom dashboard — like
-the DeLorean DMC-12:
+on the live session type.
+
+### Dashboards that look like the car they're in
+
+A dashboard is more than a choice of readouts, so a car can bring its own
+**palette, typeface and panel shape** as well as its own layout. A classic road
+car gets ivory dials and chrome bezels; a tuner gets sunken wells and segment
+numerals; a rally car gets gravel olive and safety orange, sized for daylight
+and vibration.
+
+| Classic road car | JDM tuner |
+|---|---|
+| ![Classic](docs/classic_default.png) | ![Tuner](docs/tuner_default.png) |
+
+| Hypercar / EV | Rally |
+|---|---|
+| ![Hypercar](docs/hypercar_default.png) | ![Rally](docs/rally_default.png) |
+
+A car can also have a fully custom dashboard — like the DeLorean DMC-12:
 
 <p align="center">
   <img src="docs/delorean.png" alt="DeLorean DMC-12 dashboard" width="640">

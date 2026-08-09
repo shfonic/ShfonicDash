@@ -259,7 +259,6 @@ class TrophiesBrowser:
         from dashboard.widgets import design_system as DS
         s = self._screen
         back = self._back_rect()
-        pygame.draw.rect(s, DS.PANEL, back, border_radius=back.height // 2)
         pygame.draw.rect(s, DS.BORDER, back, width=1,
                          border_radius=back.height // 2)
         lbl = self._f_sub.render("‹  BACK" if self._detail else "‹  MENU",
@@ -290,10 +289,10 @@ class TrophiesBrowser:
         accent = _TIER_COLORS.get(tier, DS.AMBER if earned else DS.BORDER)
 
         rect = pygame.Rect(16, y, self.W - 32, self.ROW_H)
-        pygame.draw.rect(s, DS.PANEL if earned else DS.BG, rect,
-                         border_radius=10)
-        pygame.draw.rect(s, accent, rect, width=2 if earned else 1,
-                         border_radius=10)
+        # An unearned badge stays on the bare ground; an earned one gets the
+        # glass pane, so the gallery reads as a collection rather than a grid.
+        DS.draw_chamfered(s, rect, accent, (0, 14, 0, 14),
+                          width=2 if earned else 1, glass=earned)
 
         # Medal ring — the Pi's stand-in for the companion's emoji icon.
         self._draw_medal(rect.x + 30, rect.centery, accent, earned)
@@ -396,8 +395,7 @@ class TrophiesBrowser:
         from sessionlog.parser import format_lap_time
         s    = self._screen
         rect = pygame.Rect(16, y, self.W - 32, self.ROW_H)
-        pygame.draw.rect(s, DS.PANEL, rect, border_radius=10)
-        pygame.draw.rect(s, DS.BORDER, rect, width=1, border_radius=10)
+        DS.draw_chamfered(s, rect, DS.BORDER, (0, 14, 0, 14), glass=True)
 
         stype   = rec.get("session_type") or ""
         subtype = rec.get("session_subtype") or ""
@@ -405,8 +403,7 @@ class TrophiesBrowser:
         badge   = self._f_sub.render(_badge_text(stype, subtype), True, color)
         bw      = max(76, badge.get_width() + 18)
         brect   = pygame.Rect(rect.x + 12, rect.centery - 12, bw, 24)
-        pygame.draw.rect(s, DS.PANEL2, brect, border_radius=12)
-        pygame.draw.rect(s, color, brect, width=1, border_radius=12)
+        DS.draw_chamfered(s, brect, color, (0, 12, 0, 12), glass=True)
         s.blit(badge, badge.get_rect(center=brect.center))
 
         tx = brect.right + 14

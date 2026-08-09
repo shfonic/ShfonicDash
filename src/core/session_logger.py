@@ -380,14 +380,21 @@ class SessionLogger:
             self._current_session_type = ""
             self._current_subtype = ""
             self._current_track = ""
+            # Forget the path too: a closed file is no longer the *active*
+            # session. The logger outlives one game run (main.py shares a
+            # single instance across the whole menu loop), so a path left
+            # here made the next run start with the previous session as its
+            # "file open before this run" — the moment the new session opened
+            # its own file, App saw a rotation and replayed the PREVIOUS
+            # session's summary and debrief over the new one (v0.108.3).
+            closed, self._active_file = self._active_file, None
             if not had_laps:
                 try:
-                    os.remove(self._active_file)
+                    os.remove(closed)
                 except OSError:
                     pass
-                self._active_file = None
                 return None
-            return self._active_file
+            return closed
         return None
 
     def _open_session(self, data: TelemetryData) -> None:

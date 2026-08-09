@@ -13,20 +13,32 @@ def _fmt_time(seconds: float) -> str:
     return f'{t:05.2f}'
 
 
+COLUMNS = ('lap_time', 'best', 'delta')
+
+
 class LapInfoWidget(Widget):
     """
-    Three-column lap info bar:  LAP TIME  |  BEST  |  DELTA
+    Lap info bar:  LAP TIME  |  BEST  |  DELTA
 
     Delta is green (faster) / red (slower).
+
+    `columns` selects and orders which of them appear — a layout that gives the
+    delta its own hero widget (`DeltaWidget`) asks for `["lap_time", "best"]`
+    rather than showing it twice. Fewer columns means each gets more width,
+    which matters: three columns need roughly 110 px each before the times
+    start colliding.
     """
 
-    def __init__(self, x: int, y: int, width: int, height: int):
+    def __init__(self, x: int, y: int, width: int, height: int,
+                 columns: list | None = None):
         super().__init__(x, y, width, height)
         self.lap_time    = 0.0
         self.lap_invalid = False
         self.best_lap    = 0.0
         self.delta       = 0.0
         self._session    = None   # SessionHistory — owns the session best lap
+        wanted = [c for c in (columns or COLUMNS) if c in COLUMNS]
+        self._columns = wanted or list(COLUMNS)
         self._val_font = load_display(max(14, int(height * 0.40)))
         self._lbl_font = load_ui(max(10,  int(height * 0.20)))
 
@@ -47,7 +59,7 @@ class LapInfoWidget(Widget):
     def draw(self, surface: pygame.Surface) -> None:
         self._draw_bg(surface, radius=6)
 
-        col_w   = self.width // 3
+        col_w   = self.width // len(self._columns)
         label_y = self.y + 5
         val_y   = self.y + self.height - 6
 
@@ -55,11 +67,12 @@ class LapInfoWidget(Widget):
         delta_color = DS.RED if self.delta > 0 else (DS.GREEN if self.delta < 0 else DS.TEXT)
 
         lap_color = DS.RED if self.lap_invalid else DS.TEXT
-        columns = [
-            ('LAP TIME', _fmt_time(self.lap_time), lap_color),
-            ('BEST',     _fmt_time(self.best_lap),  DS.PURPLE),
-            ('DELTA',    f'{sign}{abs(self.delta):.3f}', delta_color),
-        ]
+        available = {
+            'lap_time': ('LAP TIME', _fmt_time(self.lap_time), lap_color),
+            'best':     ('BEST',     _fmt_time(self.best_lap), DS.PURPLE),
+            'delta':    ('DELTA',    f'{sign}{abs(self.delta):.3f}', delta_color),
+        }
+        columns = [available[name] for name in self._columns]
 
         for i, (label, value, color) in enumerate(columns):
             cx = self.x + i * col_w + col_w // 2

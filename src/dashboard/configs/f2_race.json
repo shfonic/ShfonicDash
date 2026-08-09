@@ -1,20 +1,146 @@
 {
-    "name": "Formula 2 Race",
-    "background": [12, 13, 16],
+    "name": "F2 Race",
+    "skin": "hero",
+    "groups": [
+        {
+            "x": 0,
+            "y": 34,
+            "width": 236,
+            "height": 72,
+            "cut": [
+                0,
+                0,
+                30,
+                0
+            ],
+            "fill": false
+        },
+        {
+            "x": 564,
+            "y": 34,
+            "width": 236,
+            "height": 72,
+            "cut": [
+                0,
+                0,
+                0,
+                30
+            ],
+            "fill": false
+        },
+        {
+            "x": 52,
+            "y": 410,
+            "width": 696,
+            "height": 62,
+            "cut": [
+                20,
+                20,
+                20,
+                20
+            ],
+            "fill": false
+        }
+    ],
     "widgets": [
-        { "type": "ShiftLightsWidget", "x": 0,   "y": 0,   "width": 800, "height": 32, "count": 16 },
-        { "type": "FlagWidget",        "x": 650,  "y": 2,   "width": 148, "height": 28 },
-        { "type": "PositionWidget",    "x": 0,    "y": 32,  "width": 80,  "height": 80, "show_total": true },
-        { "type": "DRSWidget",         "x": 80,   "y": 32,  "width": 90,  "height": 80 },
-        { "type": "LapCounterWidget",  "x": 170,  "y": 32,  "width": 80,  "height": 80 },
-        { "type": "LapInfoWidget",     "x": 250,  "y": 32,  "width": 550, "height": 80 },
-        { "type": "RPMGaugeWidget",    "x": 0,    "y": 112, "width": 190, "height": 188 },
-        { "type": "GearWidget",        "x": 190,  "y": 112, "width": 350, "height": 188 },
-        { "type": "SpeedWidget",       "x": 540,  "y": 112, "width": 260, "height": 188, "unit": "km/h" },
-        { "type": "TyreWidget",        "x": 0,    "y": 300, "width": 240, "height": 130, "show_pressure": false, "cold_temp": 65, "hot_temp": 110 },
-        { "type": "SectorTimesWidget", "x": 240,  "y": 300, "width": 400, "height": 50 },
-        { "type": "FuelWidget",        "x": 240,  "y": 350, "width": 400, "height": 80, "show_laps": true },
-        { "type": "PedalsWidget",      "x": 640,  "y": 300, "width": 160, "height": 130 },
-        { "type": "ProximityWidget",   "x": 0,    "y": 430, "width": 800, "height": 50 }
+        {
+            "type": "ShiftLightsWidget",
+            "x": 0,
+            "y": 0,
+            "width": 800,
+            "height": 32,
+            "count": 16
+        },
+        {
+            "type": "FlagWidget",
+            "x": 650,
+            "y": 2,
+            "width": 148,
+            "height": 28
+        },
+        {
+            "type": "PositionWidget",
+            "x": 6,
+            "y": 38,
+            "width": 112,
+            "height": 64,
+            "show_total": true
+        },
+        {
+            "type": "LapCounterWidget",
+            "x": 120,
+            "y": 38,
+            "width": 112,
+            "height": 64
+        },
+        {
+            "type": "DeltaWidget",
+            "x": 250,
+            "y": 30,
+            "width": 300,
+            "height": 86,
+            "label": "",
+            "valign": "bottom"
+        },
+        {
+            "type": "LapInfoWidget",
+            "x": 568,
+            "y": 38,
+            "width": 228,
+            "height": 64,
+            "columns": [
+                "best",
+                "lap_time"
+            ]
+        },
+        {
+            "type": "FuelWidget",
+            "x": 0,
+            "y": 114,
+            "width": 240,
+            "height": 64,
+            "show_laps": true
+        },
+        {
+            "type": "TyreCarWidget",
+            "x": 18,
+            "y": 190,
+            "width": 236,
+            "height": 200,
+            "cold_temp": 80,
+            "hot_temp": 115
+        },
+        {
+            "type": "RevArcWidget",
+            "x": 262,
+            "y": 116,
+            "width": 276,
+            "height": 276,
+            "show_scale": false
+        },
+        {
+            "type": "DRSWidget",
+            "x": 566,
+            "y": 118,
+            "width": 234,
+            "height": 56
+        },
+        {
+            "type": "PedalsWidget",
+            "x": 566,
+            "y": 182,
+            "width": 234,
+            "height": 208,
+            "show_values": true,
+            "colour_labels": true,
+            "full_labels": true
+        },
+        {
+            "type": "ProximityWidget",
+            "x": 76,
+            "y": 414,
+            "width": 648,
+            "height": 54
+        }
     ]
 }
