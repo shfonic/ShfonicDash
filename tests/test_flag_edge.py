@@ -11,7 +11,8 @@ import pytest
 
 from core.dashboard_manager import DashboardManager
 from core.telemetry_model import TelemetryData
-from dashboard.widgets.flag import (EDGE_DEPTH, draw_flag_edge, edge_level)
+from dashboard.widgets.flag import (BANNER_H, EDGE_CORE, EDGE_FADE,
+                                    draw_flag_edge, edge_level)
 
 
 @pytest.fixture(autouse=True)
@@ -76,14 +77,17 @@ def test_safety_car_outranks_the_flag():
 
 # ── the ring itself ──────────────────────────────────────────────────────────
 
-def test_the_ring_fades_inward_and_leaves_the_middle_alone():
+def test_the_frame_has_a_solid_core_then_fades_inward():
+    """A pure gradient peaking at one outermost row read as a soft vignette
+    rather than an alert — the frame has to actually be a frame."""
     surf = _blank()
     draw_flag_edge(surf, "red", ticks_ms=0)
-    outer = surf.get_at((0, 240))[0]
-    mid   = surf.get_at((EDGE_DEPTH // 2, 240))[0]
-    assert outer > mid > 0
-    # …and it has faded out entirely by the time it reaches the content.
-    assert surf.get_at((EDGE_DEPTH, 240))[:3] == (0, 0, 0)
+    core = surf.get_at((EDGE_CORE // 2, 240))[0]
+    mid  = surf.get_at((EDGE_CORE + EDGE_FADE // 2, 240))[0]
+    assert core == 255                     # solid, not a wash
+    assert core > mid > 0                  # then a falloff
+    # …and it is gone by the time it reaches the content.
+    assert surf.get_at((EDGE_CORE + EDGE_FADE, 240))[:3] == (0, 0, 0)
     assert surf.get_at((400, 240))[:3] == (0, 0, 0)   # dashboard untouched
 
 
@@ -141,3 +145,38 @@ def test_no_ring_when_the_track_is_clear():
     surf = _blank()
     mgr.render(surf)
     assert surf.get_at((0, 479))[:3] == before.get_at((0, 479))[:3]
+
+
+# ── the banner ───────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("flag,label", [
+    ("yellow", "YELLOW"), ("red", "RED FLAG"),
+    ("sc", "SAFETY CAR"), ("vsc", "VIRTUAL SC"),
+])
+def test_instructions_get_the_word_across_the_top(flag, label):
+    """These four are instructions — slow down, no overtaking, hold a delta,
+    stop — and an instruction deserves to be read, not decoded from a
+    colour."""
+    surf = _blank()
+    draw_flag_edge(surf, flag, ticks_ms=0)
+    band = [surf.get_at((x, BANNER_H // 2))[:3] for x in range(0, 800, 4)]
+    assert len(set(band)) > 1          # colour + text, not a plain fill
+    assert surf.get_at((400, 4))[:3] != (0, 0, 0)
+
+
+@pytest.mark.parametrize("flag", ["blue", "chequered"])
+def test_information_keeps_to_the_frame(flag):
+    """Blue ("a faster car is lapping you") and chequered do not ask for an
+    action, so they do not take the top of the screen."""
+    surf = _blank()
+    draw_flag_edge(surf, flag, ticks_ms=0)
+    assert surf.get_at((400, BANNER_H - 4))[:3] == (0, 0, 0)
+    assert surf.get_at((400, 2))[:3] != (0, 0, 0)      # frame is still there
+
+
+def test_the_banner_text_is_readable_on_its_own_colour():
+    """Amber is light and red is dark, so one fixed text colour is unreadable
+    on one of them."""
+    from dashboard.widgets.flag import _text_on
+    assert _text_on((255, 179, 0))[0] < 60      # near-black on amber
+    assert _text_on((255, 59, 48))[0] > 200     # white on red

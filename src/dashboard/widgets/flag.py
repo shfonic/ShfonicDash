@@ -47,37 +47,77 @@ _EDGE_COLOURS = {
 # no overtaking. Blue ("a faster car is lapping you") and chequered are
 # information, and sit still.
 _PULSE_FLAGS = {"yellow", "red", "sc", "vsc"}
-_PULSE_DEPTH = {"yellow": 0.35, "sc": 0.45, "vsc": 0.45, "red": 0.75}
+_PULSE_DEPTH = {"yellow": 0.40, "sc": 0.45, "vsc": 0.45, "red": 0.60}
 
-EDGE_DEPTH = 30      # px the glow reaches in from each edge
-EDGE_PEAK  = 200     # alpha at the outermost pixel (0–255)
+# Flags that also get the word across the top of the screen. These four are
+# instructions — slow down, no overtaking, hold a delta, stop — and an
+# instruction deserves to be read, not decoded from a colour. They take the
+# band the shift lights occupy, which is the right trade: when one of these is
+# out, shift lights are the least important thing on the dashboard. Blue and
+# chequered are information and keep to the frame.
+_BANNER_FLAGS = {"yellow", "red", "sc", "vsc"}
+
+# The solid core is kept narrow on purpose: widgets in several configs start
+# within a few pixels of the edge, and a thick opaque band eats the first
+# characters of their labels ("FUEL" → "UEL"). 8 px is still an unbroken
+# saturated line all the way round — the noticeability comes from that line
+# plus the banner, not from smothering the layout.
+EDGE_CORE  = 8       # px of solid, full-strength colour at the very edge
+EDGE_FADE  = 30      # px of falloff inside that
+BANNER_H   = 44      # px — the top band, widened to carry the word
 _PULSE_HZ  = 1.6
 
-# One cached ring per colour: building the gradient is the expensive part and
-# the pulse only changes the *level*, which set_alpha applies to the whole
-# surface for free. Keyed by (colour, size) so a theme change or a different
-# display size cannot serve a stale ring.
+# One cached frame per (colour, banner, size): building it is the expensive
+# part and the pulse only changes the *level*, which set_alpha applies to the
+# whole surface for free. Keyed on all three so a theme change, a different
+# display size or a flag with no banner cannot serve a stale frame.
 _edge_cache: dict = {}
 
 
-def _edge_surface(colour, size) -> pygame.Surface:
-    key = (tuple(colour), size)
+def _text_on(colour) -> tuple:
+    """Black or white, whichever the flag colour can actually carry.
+
+    Amber is a light colour and red is a dark one, so a single fixed text
+    colour is unreadable on one of them.
+    """
+    r, g, b = colour[:3]
+    luma = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
+    return (10, 10, 12) if luma > 0.55 else (255, 255, 255)
+
+
+def _edge_surface(colour, size, banner_label=None) -> pygame.Surface:
+    key = (tuple(colour), size, banner_label)
     cached = _edge_cache.get(key)
     if cached is not None:
         return cached
 
     w, h = size
     surf = pygame.Surface(size, pygame.SRCALPHA)
-    # Drawn as nested rectangle outlines, brightest outside: one 1 px ring per
-    # step, so the falloff costs a few dozen thin rects rather than a
-    # per-pixel loop over 380,000 pixels.
-    for i in range(EDGE_DEPTH):
-        t = 1.0 - i / EDGE_DEPTH
-        alpha = int(EDGE_PEAK * t * t)
+
+    # A solid core first. The previous version was a pure gradient peaking at
+    # one outermost row, so nearly all of it was faint and the whole thing
+    # read as a soft vignette rather than an alert — reported as still not
+    # noticeable. A frame has to actually be a frame.
+    pygame.draw.rect(surf, (*colour, 255), pygame.Rect(0, 0, w, h),
+                     width=EDGE_CORE)
+
+    # Then the falloff inside it, so the frame sits on the dashboard instead
+    # of being stuck on top of it as a hard-edged box.
+    for i in range(EDGE_FADE):
+        t = 1.0 - i / EDGE_FADE
+        alpha = int(230 * t * t)
         if alpha <= 0:
             continue
+        j = EDGE_CORE + i
         pygame.draw.rect(surf, (*colour, alpha),
-                         pygame.Rect(i, i, w - 2 * i, h - 2 * i), width=1)
+                         pygame.Rect(j, j, w - 2 * j, h - 2 * j), width=1)
+
+    if banner_label:
+        pygame.draw.rect(surf, (*colour, 255), pygame.Rect(0, 0, w, BANNER_H))
+        font = load_ui(26)
+        text = font.render(banner_label, True, _text_on(colour))
+        surf.blit(text, text.get_rect(center=(w // 2, BANNER_H // 2)))
+
     _edge_cache[key] = surf
     return surf
 
@@ -98,7 +138,7 @@ def edge_level(key: str, ticks_ms: int) -> float:
 
 def draw_flag_edge(surface: pygame.Surface, flag: str, safety_car: str = "",
                    ticks_ms: int = None) -> bool:
-    """Ring the screen in the active flag's colour. Returns whether it drew.
+    """Frame the screen in the active flag's colour. Returns whether it drew.
 
     Safety car outranks the flag: a yellow is shown alongside an SC, and the
     SC is the more specific instruction.
@@ -113,7 +153,8 @@ def draw_flag_edge(surface: pygame.Surface, flag: str, safety_car: str = "",
 
     if ticks_ms is None:
         ticks_ms = pygame.time.get_ticks()
-    ring = _edge_surface(tuple(colour)[:3], surface.get_size())
+    label = _FLAGS[key][1] if key in _BANNER_FLAGS else None
+    ring = _edge_surface(tuple(colour)[:3], surface.get_size(), label)
     ring.set_alpha(int(255 * edge_level(key, ticks_ms)))
     surface.blit(ring, (0, 0))
     return True

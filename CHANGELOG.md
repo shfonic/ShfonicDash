@@ -16,13 +16,15 @@ history remains in git.
 A themed milestone condensing **v0.111 → 0.112** — the dashboard telling you
 what matters at the moment it matters, and asking better questions afterwards.
 
-- **Flags now ring the whole screen.** A small chip in the top-right corner was
-  the wrong shape for the one thing on the dashboard you must notice *without*
-  looking at it — you're looking at the road. The whole border now glows the
-  flag's colour: yellow, red, safety car and virtual SC pulse; blue and
-  chequered hold still, because they're information rather than an instruction.
-  It covers nothing — every gauge and table still reads underneath — and takes
-  no space at all when there's no flag out.
+- **Flags now take over the whole screen edge.** A small chip in the top-right
+  corner was the wrong shape for the one thing on the dashboard you must notice
+  *without* looking at it — you're looking at the road. The border is now a
+  solid line in the flag's colour, and **yellow, red, safety car and virtual SC
+  put the word across the top** as well: those four are instructions — slow
+  down, no overtaking, hold a delta, stop — and an instruction deserves to be
+  read rather than decoded from a colour. They pulse; blue and chequered hold
+  still and keep to the border, because they're information. Nothing else is
+  covered, and none of it takes any space when there's no flag out.
 - **The race-end screen leads with your result.** Where you finished is known
   the moment the flag falls; the official classification adds penalties and
   confirms it. So the screen shows the place, the field size and the move from
