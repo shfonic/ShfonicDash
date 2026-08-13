@@ -165,6 +165,8 @@ class DashboardManager:
         self._total_cars: int = 0
         self._flag: str = ""
         self._safety_car: str = ""
+        from dashboard.widgets.flag import FlagAlert
+        self._flag_alert = FlagAlert()
         self._results_font = None
         self._results_fonts = None
 
@@ -232,9 +234,15 @@ class DashboardManager:
 
         # Flags ring the whole screen rather than sitting in a corner chip —
         # drawn here, over the finished dashboard, so every layout and every
-        # game gets it without a widget in its config (see flag.draw_flag_edge).
+        # game gets it without a widget in its config. The raw fields go
+        # through FlagAlert first, which is what makes the green flag an event
+        # (waved on the way out of a restriction) rather than a permanent ring.
         from dashboard.widgets.flag import draw_flag_edge
-        draw_flag_edge(surface, self._flag, self._safety_car)
+        ticks = pygame.time.get_ticks()
+        draw_flag_edge(surface,
+                       self._flag_alert.update(self._flag, self._safety_car,
+                                               ticks),
+                       ticks_ms=ticks)
 
         if self._load_error:
             self._render_error_banner(surface)

@@ -20,11 +20,19 @@ what matters at the moment it matters, and asking better questions afterwards.
   corner was the wrong shape for the one thing on the dashboard you must notice
   *without* looking at it — you're looking at the road. The border is now a
   solid line in the flag's colour, and **yellow, red, safety car and virtual SC
-  put the word across the top** as well: those four are instructions — slow
-  down, no overtaking, hold a delta, stop — and an instruction deserves to be
-  read rather than decoded from a colour. They pulse; blue and chequered hold
-  still and keep to the border, because they're information. Nothing else is
-  covered, and none of it takes any space when there's no flag out.
+  spell the flag out along the bottom** as well: those four are instructions —
+  slow down, no overtaking, hold a delta, stop — and an instruction deserves to
+  be read rather than decoded from a colour. The bottom is deliberate: every one
+  of those flags forbids overtaking, so the gap to the cars ahead and behind is
+  the one readout you have no use for while it's out, and the shift lights at
+  the top stay clear. They pulse; blue and chequered hold still and keep to the
+  border, because they're information.
+- **The track going green shows too** — for a few seconds, as the flag is
+  waved. Green is an event rather than a state: the game reports "green" for the
+  whole time nothing is wrong, so a permanent green border would stop meaning
+  anything. You now see it at the moment racing resumes, and not otherwise.
+- The old flag chip is gone from every dashboard, so the shift-light strip runs
+  the full width of the screen again.
 - **The race-end screen leads with your result.** Where you finished is known
   the moment the flag falls; the official classification adds penalties and
   confirms it. So the screen shows the place, the field size and the move from

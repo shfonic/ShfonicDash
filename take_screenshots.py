@@ -182,6 +182,24 @@ def race(name, preset, cfg, **overrides):
     _save(name)
 
 
+def flag_clearing(name, preset, cfg, was='yellow'):
+    """The green flag being waved. Two frames, because green is an *event*:
+    it only shows on the way out of a restriction, never as a standing state
+    (see flag.FlagAlert), so the shot has to come out of one."""
+    random.seed(42)
+    mgr = _manager(cfg)
+    restricted = _snapshot(preset, 'race')
+    restricted.flag = was
+    mgr.update(restricted)
+    mgr.render(screen)          # the frame that arms it
+
+    clear = _snapshot(preset, 'race')
+    clear.flag = 'green'
+    mgr.update(clear)
+    mgr.render(screen)
+    _save(name)
+
+
 def results_wait(name, preset, cfg, grid=7, position=4,
                  finish_status='finished', **overrides):
     """The race-end hold. Two frames, because the screen reports a *move*:
@@ -507,6 +525,7 @@ apply_theme(_config.get('theme', DEFAULT_THEME))
 # GT3
 race('gt3_race',        'gt3', 'gt3_race.json')
 race('gt3_race_yellow', 'gt3', 'gt3_race.json', flag='yellow')
+flag_clearing('gt3_race_green', 'gt3', 'gt3_race.json')
 race('gt3_race_sc',     'gt3', 'gt3_race.json', safety_car='sc')
 practice('gt3_practice', 'gt3', 'gt3_practice.json')
 

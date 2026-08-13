@@ -50,12 +50,71 @@ def test_no_flag_draws_nothing():
     assert not _edge_is_lit(surf)
 
 
-def test_green_is_deliberately_not_an_alert():
-    """F1's per-car FIA flag reports green for the normal state, so a green
-    ring would be lit almost continuously and stop meaning anything."""
+# ── green is an event, not a state ───────────────────────────────────────────
+
+def _alert():
+    from dashboard.widgets.flag import FlagAlert
+    return FlagAlert()
+
+
+def test_a_permanently_green_track_is_never_lit():
+    """F1 reports its per-car FIA flag as green for the whole time nothing is
+    wrong, so a ring driven off the raw field would be lit almost permanently
+    and would stop meaning anything."""
+    alert = _alert()
+    assert [alert.update("green", "", t) for t in range(0, 30000, 1000)] == \
+        [""] * 30
+
+
+def test_the_green_flag_is_waved_when_a_restriction_lifts():
+    from dashboard.widgets.flag import GREEN_HOLD_MS
+    alert = _alert()
+    assert alert.update("yellow", "", 0) == "yellow"
+    assert alert.update("green", "", 1000) == "green"
+    assert alert.update("green", "", 1000 + GREEN_HOLD_MS - 1) == "green"
+    assert alert.update("green", "", 1000 + GREEN_HOLD_MS) == ""
+    # …and it does not come back on its own.
+    assert alert.update("green", "", 60000) == ""
+
+
+def test_the_safety_car_coming_in_also_waves_it():
+    alert = _alert()
+    assert alert.update("yellow", "sc", 0) == "sc"
+    assert alert.update("green", "", 500) == "green"
+
+
+@pytest.mark.parametrize("flag", ["blue", "chequered"])
+def test_information_flags_lifting_wave_nothing(flag):
+    """Only the flags that forbid racing arm it — their clearance is the news.
+    Blue and chequered lift into nothing worth announcing."""
+    alert = _alert()
+    assert alert.update(flag, "", 0) == flag
+    assert alert.update("green", "", 500) == ""
+
+
+def test_a_restriction_returning_cancels_the_green():
+    alert = _alert()
+    alert.update("yellow", "", 0)
+    assert alert.update("green", "", 100) == "green"
+    assert alert.update("yellow", "", 200) == "yellow"   # yellow again
+    assert alert.update("yellow", "", 5000) == "yellow"  # not the stale green
+
+
+def test_green_gets_the_glow_but_no_banner():
+    from dashboard.widgets import design_system as DS
+    # Off-centre, clear of both the side frame and the banner's centred text.
+    mid_band = (120, 480 - BANNER_H // 2)
+
     surf = _blank()
-    assert draw_flag_edge(surf, "green", ticks_ms=0) is False
-    assert not _edge_is_lit(surf)
+    assert draw_flag_edge(surf, "green", ticks_ms=0) is True
+    assert _edge_is_lit(surf)
+    # Only the frame's falloff reaches that row — not a solid plate of colour.
+    assert surf.get_at(mid_band)[:3] != tuple(DS.GREEN)
+
+    # …whereas a flag that does get a banner paints it solid there.
+    banner = _blank()
+    draw_flag_edge(banner, "red", ticks_ms=0)
+    assert banner.get_at(mid_band)[:3] == tuple(DS.RED)
 
 
 def test_an_unknown_flag_is_ignored_rather_than_crashing():

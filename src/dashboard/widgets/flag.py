@@ -30,9 +30,7 @@ _FLASH_FLAGS = {"red", "sc"}
 # to shape and text but very sensitive to a change of brightness at the edge of
 # view. The chip stays for the wording; this is what makes you look at it.
 
-# Which colour each flag rings the screen in. Green is deliberately absent:
-# F1's per-car FIA flag reports "green" for the normal state, so a green ring
-# would be lit almost continuously and the ring would stop meaning anything.
+# Which colour each flag rings the screen in.
 _EDGE_COLOURS = {
     "yellow":    "AMBER",
     "red":       "RED",
@@ -40,6 +38,7 @@ _EDGE_COLOURS = {
     "sc":        "AMBER",
     "vsc":       "AMBER",
     "chequered": "TEXT",
+    "green":     "GREEN",
 }
 
 # Flags that pulse rather than sit steady. A pulse costs attention, so it is
@@ -49,13 +48,14 @@ _EDGE_COLOURS = {
 _PULSE_FLAGS = {"yellow", "red", "sc", "vsc"}
 _PULSE_DEPTH = {"yellow": 0.40, "sc": 0.45, "vsc": 0.45, "red": 0.60}
 
-# Flags that also get the word across the top of the screen. These four are
+# Flags that also get the word written across the screen. These four are
 # instructions — slow down, no overtaking, hold a delta, stop — and an
-# instruction deserves to be read, not decoded from a colour. They take the
-# band the shift lights occupy, which is the right trade: when one of these is
-# out, shift lights are the least important thing on the dashboard. Blue and
-# chequered are information and keep to the frame.
+# instruction deserves to be read, not decoded from a colour. Blue, chequered
+# and green are information and keep to the frame.
 _BANNER_FLAGS = {"yellow", "red", "sc", "vsc"}
+
+# How long the green glow holds after a restriction clears, in ms.
+GREEN_HOLD_MS = 5000
 
 # The solid core is kept narrow on purpose: widgets in several configs start
 # within a few pixels of the edge, and a thick opaque band eats the first
@@ -64,7 +64,17 @@ _BANNER_FLAGS = {"yellow", "red", "sc", "vsc"}
 # plus the banner, not from smothering the layout.
 EDGE_CORE  = 8       # px of solid, full-strength colour at the very edge
 EDGE_FADE  = 30      # px of falloff inside that
-BANNER_H   = 44      # px — the top band, widened to carry the word
+# The banner runs along the BOTTOM. A full-width band has to cover something,
+# so it should cover whatever the flag has already made irrelevant — and every
+# flag that gets a banner is one that forbids overtaking. The bottom row is the
+# gap to the cars ahead and behind, which is exactly the readout you have no
+# use for when you are not allowed to race them; the top is the shift lights,
+# which you still want. (Transparency was tried first and does not resolve
+# this: amber is a *light* colour, so thinning it over a near-black dashboard
+# drags it toward olive-grey rather than toward white, and by the opacity where
+# the lights are genuinely visible the flag has lost the colour that made it
+# recognisable at a glance.)
+BANNER_H   = 44
 _PULSE_HZ  = 1.6
 
 # One cached frame per (colour, banner, size): building it is the expensive
@@ -113,10 +123,11 @@ def _edge_surface(colour, size, banner_label=None) -> pygame.Surface:
                          pygame.Rect(j, j, w - 2 * j, h - 2 * j), width=1)
 
     if banner_label:
-        pygame.draw.rect(surf, (*colour, 255), pygame.Rect(0, 0, w, BANNER_H))
+        band = pygame.Rect(0, h - BANNER_H, w, BANNER_H)
+        pygame.draw.rect(surf, (*colour, 255), band)
         font = load_ui(26)
         text = font.render(banner_label, True, _text_on(colour))
-        surf.blit(text, text.get_rect(center=(w // 2, BANNER_H // 2)))
+        surf.blit(text, text.get_rect(center=band.center))
 
     _edge_cache[key] = surf
     return surf
@@ -134,6 +145,47 @@ def edge_level(key: str, ticks_ms: int) -> float:
     depth = _PULSE_DEPTH.get(key, 0.5)
     phase = (ticks_ms / 1000.0) * _PULSE_HZ * 2 * math.pi
     return 1.0 - depth * (1.0 - (math.cos(phase) + 1.0) / 2.0)
+
+
+class FlagAlert:
+    """Turns the per-frame flag fields into the alert to draw.
+
+    Exists for one reason: **green is an event, not a state**. F1 reports its
+    per-car FIA flag as "green" for the whole time nothing is wrong, so a
+    green ring driven off the raw field would be lit almost permanently and
+    the ring would stop meaning anything. What is worth showing is the moment
+    racing resumes — the green flag being *waved* — so green is held for a few
+    seconds on the edge out of a restriction and then goes dark.
+
+    Only the restriction flags arm it (`_BANNER_FLAGS`): those are exactly the
+    ones that forbid racing, so their clearance is the news. Blue and chequered
+    lift into nothing worth announcing.
+
+    Pure state machine over a millisecond clock — no pygame, so the timing is
+    testable directly.
+    """
+
+    def __init__(self):
+        self._restricted = False
+        self._green_until = None
+
+    def update(self, flag: str, safety_car: str, ticks_ms: int) -> str:
+        """The flag key to draw this frame, or "" for nothing."""
+        key = safety_car or flag
+        if key in _EDGE_COLOURS and key != "green":
+            self._restricted = key in _BANNER_FLAGS
+            self._green_until = None
+            return key
+
+        # Nothing restricting any more. If something was, wave the green.
+        if self._restricted:
+            self._restricted = False
+            self._green_until = ticks_ms + GREEN_HOLD_MS
+        if self._green_until is not None:
+            if ticks_ms < self._green_until:
+                return "green"
+            self._green_until = None
+        return ""
 
 
 def draw_flag_edge(surface: pygame.Surface, flag: str, safety_car: str = "",
