@@ -27,6 +27,14 @@ class SessionHistory:
         self.top_speed: float = 0.0
         # Live qualifying / race leaderboard (populated by sources that broadcast it)
         self.participants: list = []
+        # Where the race was started from — the first position reported this
+        # session. Accumulated, and gone from the snapshot by the time it
+        # matters (the finish), which is what makes "P4, up 3 from P7" sayable.
+        self.start_position: int = 0
+        # Position the moment the result was decided, held against later
+        # frames — the race-end screen reads this rather than the live field
+        # so a late shuffle behind can't rewrite what the driver just did.
+        self.position_at_finish: int = 0
         self.session_type: str = ""
         self.car_class: str = ""
 
@@ -36,6 +44,8 @@ class SessionHistory:
         self.best_lap = 0.0
         self.top_speed = 0.0
         self.participants = []
+        self.start_position = 0
+        self.position_at_finish = 0
         self.session_type = ""
         self.car_class = ""
 
@@ -45,6 +55,15 @@ class SessionHistory:
 
         if data.speed > self.top_speed:
             self.top_speed = data.speed
+
+        # The grid slot: first non-zero position of the session. Position is 0
+        # until the participant data lands, so "first frame" is not enough.
+        if not self.start_position and data.position > 0:
+            self.start_position = int(data.position)
+
+        if (data.finish_status and not self.position_at_finish
+                and data.position > 0):
+            self.position_at_finish = int(data.position)
 
         if data.participants:
             self.participants = data.participants

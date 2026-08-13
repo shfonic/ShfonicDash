@@ -14,6 +14,10 @@ _INDICATOR_DELAY = 0.2
 # (F1 Time Trial reports neither game_paused nor in_pits there).
 _GARAGE_SPEED_KMH = 5.0
 
+# Throttle fraction that counts as "getting ready to launch" — enough to be a
+# deliberate build against the clutch, not a twitch. See _launch_imminent.
+_LAUNCH_THROTTLE = 0.15
+
 
 class App:
     WIDTH, HEIGHT = 800, 480
@@ -234,7 +238,8 @@ class App:
                     active_file=(self._session_logger.active_file
                                  if self._session_logger else None),
                     lap_count=(self._session_logger.lap_count
-                               if self._session_logger else 0)):
+                               if self._session_logger else 0),
+                    top_speed=manager.session.top_speed):
                 self._pre_session_shown = True
                 self._show_pre_session_for(data)
 
@@ -286,7 +291,8 @@ class App:
             # A pending or active debrief is abandoned (answers given so far
             # are kept) — never hold questions over a moving car.
             if (self._summary_view is not None and self._drive_detector is not None
-                    and self._drive_detector.update(data.speed, data.game_paused)):
+                    and (self._drive_detector.update(data.speed, data.game_paused)
+                         or self._launch_imminent(data, self._summary_view))):
                 self._debrief_after = None
                 if hasattr(self._summary_view, "finish"):
                     self._summary_view.finish()
@@ -410,7 +416,8 @@ class App:
 
     @staticmethod
     def _pre_session_due(data, *, pre_session_shown: bool,
-                         summary_active: bool, active_file, lap_count: int) -> bool:
+                         summary_active: bool, active_file, lap_count: int,
+                         top_speed: float = 0.0) -> bool:
         """Whether to show the zero-lap NEXT GOAL card this frame.
 
         The card belongs in the garage, before the first lap. It is latched
@@ -419,24 +426,52 @@ class App:
         needs the track and re-syncs the records DB, too costly to retry per
         frame, so the caller latches on the first genuine attempt.
 
-        The "in the garage" signal depends on the game state:
+        The "not driving yet" signal depends on the game state:
           * a **paused** menu (practice/qualifying often load paused), OR
           * a **stationary** car that hasn't started a lap — the Time-Trial
             / hotlap case. The F1 TT garage reports neither `game_paused`
             nor `in_pits` (v0.36.1 diagnostics confirmed both false there),
             so the old pause-only trigger never fired at the start and
-            instead fired on quit-to-menu. A stationary zero-lap car is the
-            only reliable "not driving yet" signal.
-        Races are excluded from the stationary path — a full-screen modal
-        over the grid would cover the launch — so a race still needs a pause.
+            instead fired on quit-to-menu.
+
+        **Races (v0.111.0).** A race starts on the grid and never pauses on
+        the way there, so the pause-only rule meant races never got a goal —
+        the one session type where a driver most wants one. They now take the
+        stationary path too, with one extra condition: the car must not have
+        moved *at all* this session (`top_speed`). Stationary-and-zero-laps
+        alone would also be true of a first-lap spin that stopped the car,
+        and a full-screen card over a live race is exactly the failure the
+        old exclusion was guarding against. A car that has never turned a
+        wheel is unambiguously pre-start.
+
+        That still leaves the card up on the grid, so it is dismissed on
+        throttle as well as on movement — see `_launch_imminent`, which
+        clears the screen before the lights rather than at them.
         """
         if (pre_session_shown or summary_active or not active_file
                 or lap_count != 0 or not data.track):
             return False
         if data.game_paused:
             return True
+        if data.speed >= _GARAGE_SPEED_KMH:
+            return False
         return (data.session_type != "race"
-                and data.speed < _GARAGE_SPEED_KMH)
+                or top_speed < _GARAGE_SPEED_KMH)
+
+    @staticmethod
+    def _launch_imminent(data, view) -> bool:
+        """Whether to clear a pre-session card because a start is coming.
+
+        A driver builds revs against the clutch before the lights go out, so
+        the throttle moves seconds before the car does. Waiting for movement
+        would hold the card over precisely the moment the rev counter is
+        being read. Only applies to the NEXT GOAL card on a stationary race
+        car — a summary is never up at a start line.
+        """
+        from core.pre_session import PreSessionView
+        return (isinstance(view, PreSessionView)
+                and data.session_type == "race"
+                and data.throttle > _LAUNCH_THROTTLE)
 
     def _show_pre_session_for(self, data) -> None:
         """Zero-lap pause: show NEXT GOAL goals for the upcoming session.

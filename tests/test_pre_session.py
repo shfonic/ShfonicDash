@@ -165,17 +165,70 @@ class TestPreSessionDue:
             self._garage(speed=80.0), pre_session_shown=False,
             summary_active=False, active_file='s.csv', lap_count=0) is False
 
-    def test_race_needs_a_pause_not_just_stationary(self):
-        # A stationary car on the grid must NOT get a modal over the launch;
-        # races only show the card when actually paused.
+    def test_a_race_on_the_grid_gets_its_goal(self):
+        """Races start on the grid and never pause on the way there, so the
+        old pause-only rule meant the one session type a driver most wants a
+        goal for never got one."""
         assert self.App._pre_session_due(
             self._garage(session_type='race'), pre_session_shown=False,
-            summary_active=False, active_file='s.csv', lap_count=0) is False
+            summary_active=False, active_file='s.csv', lap_count=0,
+            top_speed=0.0) is True
+
+    def test_a_race_paused_still_fires(self):
         paused_race = self._garage(session_type='race')
         paused_race.game_paused = True
         assert self.App._pre_session_due(
             paused_race, pre_session_shown=False, summary_active=False,
             active_file='s.csv', lap_count=0) is True
+
+    def test_a_stopped_race_car_that_has_driven_is_not_pre_start(self):
+        """The reason races were excluded in the first place: a first-lap spin
+        is also stationary with zero laps banked, and a full-screen card over
+        a live race is exactly what must never happen. A car that has turned
+        a wheel is not on the grid."""
+        assert self.App._pre_session_due(
+            self._garage(session_type='race'), pre_session_shown=False,
+            summary_active=False, active_file='s.csv', lap_count=0,
+            top_speed=180.0) is False
+
+    def test_lap_sessions_ignore_whether_the_car_has_moved(self):
+        """A hotlap car back in the garage after an out-lap still gets its
+        card — only races carry the never-moved condition."""
+        assert self.App._pre_session_due(
+            self._garage(session_type='hotlap'), pre_session_shown=False,
+            summary_active=False, active_file='s.csv', lap_count=0,
+            top_speed=250.0) is True
+
+
+class TestLaunchDismissal:
+    """The card comes off the screen before the lights, not at them."""
+    from core.app import App
+
+    def _view(self):
+        from core.pre_session import PreSessionView
+        return object.__new__(PreSessionView)   # no goal data needed
+
+    def test_throttle_clears_the_card_for_the_launch(self):
+        d = _upcoming(session_type='race')
+        d.throttle = 0.8
+        assert self.App._launch_imminent(d, self._view()) is True
+
+    def test_a_resting_foot_does_not(self):
+        d = _upcoming(session_type='race')
+        d.throttle = 0.02
+        assert self.App._launch_imminent(d, self._view()) is False
+
+    def test_only_races_launch(self):
+        d = _upcoming(session_type='hotlap')
+        d.throttle = 0.8
+        assert self.App._launch_imminent(d, self._view()) is False
+
+    def test_a_summary_is_never_a_launch(self):
+        """Only the NEXT GOAL card sits in front of a start line; a summary in
+        the same modal slot keeps the normal drive-away dismissal."""
+        d = _upcoming(session_type='race')
+        d.throttle = 0.8
+        assert self.App._launch_imminent(d, object()) is False
 
 
 class TestPreSessionView:

@@ -295,3 +295,102 @@ class TestDebriefQA:
         qa = debrief_qa(session)
         assert len(qa) == 1
         assert qa[0][0] == QUESTIONS["feeling"]["text"]
+
+
+# ── multi-select answers ─────────────────────────────────────────────────────
+
+class TestMultiSelect:
+    """frustration and rewind_cause take several answers: both are asked
+    precisely because more than one thing was going on, and one tap can only
+    describe part of it. Stored as repeated D rows — the format has always
+    been one answer per row."""
+
+    def _session(self, extra):
+        return parse("S,game,f1_25\nH,lap_num,lap_time\nL,1,88.5\n" + extra)
+
+    def test_the_two_questions_are_marked_multi(self):
+        from sessionlog.debrief import is_multi
+        assert is_multi("frustration")
+        assert is_multi("rewind_cause")
+        assert is_multi(QUESTIONS["frustration"])
+        # Everything else is a single tap, and an unknown id defaults to it.
+        assert not is_multi("feeling")
+        assert not is_multi("contact_fault")
+        assert not is_multi("question_from_a_newer_app")
+
+    def test_every_answer_is_read_back(self):
+        from sessionlog.debrief import answers_for
+        session = self._session("D,feeling,frustrated\n"
+                                "D,frustration,lockups\n"
+                                "D,frustration,inconsistent\n")
+        assert answers_for(session, "frustration") == ["lockups", "inconsistent"]
+        assert answers_for(session, "feeling") == ["frustrated"]
+        assert answers_for(session, "never_asked") == []
+
+    def test_single_valued_debrief_still_works(self):
+        """Consumers written against one answer per question — journal, the
+        companion — must keep working, so `debrief` stays a plain string."""
+        session = self._session("D,feeling,frustrated\n"
+                                "D,frustration,lockups\n"
+                                "D,frustration,inconsistent\n")
+        assert session["debrief"]["feeling"] == "frustrated"
+        assert isinstance(session["debrief"]["frustration"], str)
+
+    def test_a_repeated_debrief_does_not_duplicate_answers(self):
+        session = self._session("D,frustration,lockups\n"
+                                "D,frustration,lockups\n")
+        assert session["debrief_multi"]["frustration"] == ["lockups"]
+
+    def test_share_text_reads_as_one_clause(self):
+        session = self._session("D,frustration,lockups\n"
+                                "D,frustration,inconsistent\n"
+                                "D,frustration,track_limits\n")
+        line = [l for l in debrief_lines(session) if "frustrated" in l][0]
+        assert "locking up, no consistency and track limits" in line
+
+    def test_qa_pairs_join_the_answers(self):
+        session = self._session("D,rewind_cause,spin\n"
+                                "D,rewind_cause,learning\n")
+        answers = dict(debrief_qa(session))
+        assert answers[QUESTIONS["rewind_cause"]["text"]] == \
+            "Spin and Learning the track"
+
+
+# ── a race asks about flashbacks ─────────────────────────────────────────────
+
+def _race_facts(**kwargs):
+    facts = {"session_type": "race", "lap_count": 12}
+    facts.update(kwargs)
+    return facts
+
+
+class TestRaceRewindQuestion:
+
+    def _ids(self, facts):
+        return [q["id"] for q in select_questions(facts)]
+
+    def test_one_flashback_in_a_race_is_worth_asking_about(self):
+        """A lap session waits for two — nobody flashbacks casually in a
+        race, so a single one means something went wrong."""
+        assert "rewind_cause" in self._ids(_race_facts(rewind_count=1))
+
+    def test_contact_still_outranks_it(self):
+        """When a race has both, the flashback almost certainly *was* the
+        contact, and "how would you call it?" is the better question."""
+        ids = self._ids(_race_facts(rewind_count=2, collision_count=1))
+        assert "contact_fault" in ids
+        assert "rewind_cause" not in ids
+
+    def test_penalties_still_outrank_it(self):
+        ids = self._ids(_race_facts(rewind_count=2, penalty_count=1))
+        assert "penalty_cause" in ids
+
+    def test_it_outranks_the_diffuse_questions(self):
+        """Places lost is a whole-race summary; a flashback is one moment the
+        driver can actually remember."""
+        ids = self._ids(_race_facts(rewind_count=1, start_position=6,
+                                    position=11))
+        assert "rewind_cause" in ids
+
+    def test_a_clean_race_is_unchanged(self):
+        assert "race_start" in self._ids(_race_facts(rewind_count=0))

@@ -11,6 +11,34 @@ history remains in git.
 
 ---
 
+## [0.112.0] — Things you can see without looking (2026-08-13)
+
+A themed milestone condensing **v0.111 → 0.112** — the dashboard telling you
+what matters at the moment it matters, and asking better questions afterwards.
+
+- **Flags now ring the whole screen.** A small chip in the top-right corner was
+  the wrong shape for the one thing on the dashboard you must notice *without*
+  looking at it — you're looking at the road. The whole border now glows the
+  flag's colour: yellow, red, safety car and virtual SC pulse; blue and
+  chequered hold still, because they're information rather than an instruction.
+  It covers nothing — every gauge and table still reads underneath — and takes
+  no space at all when there's no flag out.
+- **The race-end screen leads with your result.** Where you finished is known
+  the moment the flag falls; the official classification adds penalties and
+  confirms it. So the screen shows the place, the field size and the move from
+  the grid ("P4, up 3 places from P7"), with the wait for confirmation as a
+  footnote underneath.
+- **Races get a goal card.** A race starts on the grid and never pauses on the
+  way there, so the one session type you most want a goal for never got one. It
+  now appears before the start and clears itself the moment you touch the
+  throttle — so it's gone before the lights, not at them.
+- **A race that was rewound gets asked why.** One flashback is enough in a race,
+  where a practice session waits for two: nobody flashbacks casually with other
+  cars on track.
+- **"What was frustrating?" takes more than one answer.** So does "why did you
+  rewind?". Both get asked precisely because more than one thing was going on,
+  so a single tap threw away exactly the detail your telemetry can't supply.
+
 ## [0.110.0] — The end of a session, properly ended (2026-08-13)
 
 A themed milestone condensing **v0.109 → 0.110** — the minutes either side of

@@ -68,6 +68,11 @@ QUESTIONS = {
     "frustration": {
         "id": "frustration",
         "text": "What was frustrating?",
+        # Multi-select: frustration is rarely one thing. A driver who was
+        # locking up AND never found consistency has to discard half of what
+        # they wanted to say if the question takes one tap, and the discarded
+        # half is exactly the detail the data can't supply.
+        "multi": True,
         "options": [
             ("lockups", "Locking up"),
             ("inconsistent", "No consistency"),
@@ -120,6 +125,12 @@ QUESTIONS = {
     "rewind_cause": {
         "id": "rewind_cause",
         "text": "Why did you rewind?",
+        # Multi-select: the question is asked because there were *several*
+        # rewinds, and a session's flashbacks rarely share one cause — one
+        # spin, two missed braking points and a lap spent experimenting is a
+        # normal practice session, and one tap can only describe a quarter
+        # of it.
+        "multi": True,
         "options": [
             ("braking_point", "Missed braking point"),
             ("spin", "Spin"),
@@ -329,11 +340,22 @@ def revise_after_feeling(questions, feeling):
 def _race_reaction(facts):
     """The one reaction question for a race — always something to ask, since
     every race has a start worth a word. Evidence-first: a logged contact or
-    penalty, or places lost from the grid, take precedence."""
+    penalty, a rewind, or places lost from the grid, take precedence.
+
+    A **single** flashback counts here, where a lap session waits for
+    ``_MIN_REWINDS``. Nobody flashbacks casually in a race — a lap session's
+    restarts are often just re-running a corner, but a race rewind means
+    something went wrong badly enough to undo it, and that is worth a
+    question. Contact and penalties still rank above it: when a race has
+    both, the flashback almost certainly *was* the contact, and "how would
+    you call it?" is the better question than "why did you rewind?".
+    """
     if (facts.get("collision_count") or 0) >= 1:
         return QUESTIONS["contact_fault"]
     if (facts.get("penalty_count") or 0) >= 1:
         return QUESTIONS["penalty_cause"]
+    if (facts.get("rewind_count") or 0) >= 1:
+        return QUESTIONS["rewind_cause"]
     start, finish = facts.get("start_position"), facts.get("position")
     if start and finish and finish > start:
         return QUESTIONS["positions_lost"]
@@ -409,15 +431,52 @@ def answer_label(question_id, answer_id):
     return (answer_id or "").replace("_", " ")
 
 
+def is_multi(question_id) -> bool:
+    """Whether a question accepts more than one answer.
+
+    Takes an id or a question dict, so a UI can ask about the object it is
+    already holding. Unknown ids are single-answer — the safe default for an
+    older app reading a newer file.
+    """
+    q = question_id if isinstance(question_id, dict) \
+        else QUESTIONS.get(question_id)
+    return bool((q or {}).get("multi"))
+
+
+def answers_for(session, question_id) -> list:
+    """Every answer the driver gave to one question, as a list.
+
+    Multi-select questions are stored as repeated ``D`` rows, which the parser
+    exposes in ``debrief_multi``; ``debrief`` keeps only the first answer so
+    that consumers written against single-answer questions keep working. This
+    is the accessor that sees all of them, whichever kind the question is.
+    """
+    multi = (session.get("debrief_multi") or {}).get(question_id)
+    if multi:
+        return list(multi)
+    single = (session.get("debrief") or {}).get(question_id)
+    return [single] if single else []
+
+
+def _answer_phrase(qid, aids) -> str:
+    """"track limits and lock-ups" — several answers as one readable clause."""
+    labels = [answer_label(qid, a) for a in aids]
+    if len(labels) <= 1:
+        return labels[0] if labels else ""
+    return ", ".join(labels[:-1]) + " and " + labels[-1]
+
+
 def debrief_lines(session):
     """Human sentences for the AI-coach share text, from a parsed
     session's debrief answers. Empty list when no debrief was recorded."""
-    answers = session.get("debrief") or {}
     lines = []
     for qid in _QUESTION_ORDER:
-        if qid in answers and qid in _LINE_TEMPLATES:
-            label = answer_label(qid, answers[qid]).lower()
-            lines.append(_LINE_TEMPLATES[qid].format(answer=label))
+        if qid not in _LINE_TEMPLATES:
+            continue
+        aids = answers_for(session, qid)
+        if aids:
+            lines.append(_LINE_TEMPLATES[qid].format(
+                answer=_answer_phrase(qid, aids).lower()))
     return lines
 
 
@@ -428,12 +487,13 @@ def debrief_qa(session):
     answer for a UI that shows what was actually asked and answered — e.g.
     the history browser's session detail view. Empty list when no debrief
     was recorded."""
-    answers = session.get("debrief") or {}
     pairs = []
     for qid in _QUESTION_ORDER:
-        if qid in answers:
-            q = QUESTIONS.get(qid)
-            if not q:
-                continue
-            pairs.append((q["text"], answer_label(qid, answers[qid])))
+        aids = answers_for(session, qid)
+        if not aids:
+            continue
+        q = QUESTIONS.get(qid)
+        if not q:
+            continue
+        pairs.append((q["text"], _answer_phrase(qid, aids)))
     return pairs

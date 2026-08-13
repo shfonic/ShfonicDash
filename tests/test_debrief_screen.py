@@ -88,6 +88,11 @@ class TestDebriefOverlay:
         with open(path, encoding='utf-8') as f:
             return parse(f.read(), os.path.basename(path))["debrief"]
 
+    def _rows_of(self, path):
+        import csv
+        with open(path, newline='', encoding='utf-8') as f:
+            return [tuple(r) for r in csv.reader(f) if r]
+
     def test_tapping_through_appends_answers(self, tmp_path):
         path, ov = self._overlay(tmp_path)
         done = False
@@ -126,15 +131,49 @@ class TestDebriefOverlay:
         self._tap_feeling(ov, "good")
         assert [q["id"] for q in ov._questions] == before
 
+    def _tap_option(self, ov, aid):
+        for opt, _lbl, rect in ov._view._rects:
+            if opt == aid:
+                return ov.tap(rect.center)
+        raise AssertionError(f"no {aid!r} option on screen")
+
     def test_the_frustration_answer_is_written(self, tmp_path):
         path, ov = self._overlay(tmp_path)
         self._tap_feeling(ov, "frustrated")
-        done = False
-        while not done:
-            done = ov.tap(ov._view._rects[0][2].center)
+        ov.tap(ov._view._rects[0][2].center)          # goal
+        assert ov._view.multi                         # frustration
+        self._tap_option(ov, "lockups")
+        assert ov.tap(ov._view.done_rect().center)
         d = self._debrief_of(path)
         assert d.get("feeling") == "frustrated"
         assert d.get("frustration") == "lockups"
+
+    def test_frustration_takes_several_answers(self, tmp_path):
+        """Frustration is rarely one thing; each tap adds rather than
+        replaces, and DONE commits them all."""
+        path, ov = self._overlay(tmp_path)
+        self._tap_feeling(ov, "frustrated")
+        ov.tap(ov._view._rects[0][2].center)          # goal
+
+        assert self._tap_option(ov, "lockups") is False      # still on it
+        assert self._tap_option(ov, "inconsistent") is False
+        assert ov._view.selected == ["lockups", "inconsistent"]
+        assert ov.tap(ov._view.done_rect().center)
+
+        rows = self._rows_of(path)
+        assert ("D", "frustration", "lockups") in rows
+        assert ("D", "frustration", "inconsistent") in rows
+
+    def test_a_second_tap_deselects(self, tmp_path):
+        path, ov = self._overlay(tmp_path)
+        self._tap_feeling(ov, "frustrated")
+        ov.tap(ov._view._rects[0][2].center)          # goal
+        self._tap_option(ov, "lockups")
+        self._tap_option(ov, "lockups")
+        assert ov._view.selected == []
+        # DONE with nothing chosen records no answer, but still moves on.
+        assert ov.tap(ov._view.done_rect().center)
+        assert "frustration" not in self._debrief_of(path)
 
     def test_dead_space_tap_stays_on_question(self, tmp_path):
         path, ov = self._overlay(tmp_path)

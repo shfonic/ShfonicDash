@@ -29,6 +29,14 @@ assert screen.get_masks()[3] == 0, (
     'display surface has an alpha channel — gfxdraw will not anti-alias '
     'against the background on it')
 
+# Freeze the clock. Anything animated reads pygame.time.get_ticks() — the
+# flag ring's pulse, the waiting screens' dots — so with a live clock the same
+# code renders a different PNG on every run and the diffs are noise. The value
+# is chosen so the flag pulse sits at its peak: that is the state worth
+# committing, since a shot caught mid-fade under-sells how visible it is.
+_FROZEN_TICKS = 625      # ms; a whole number of flag-pulse cycles
+pygame.time.get_ticks = lambda: _FROZEN_TICKS
+
 # Render every screenshot with the user's saved appearance settings (theme,
 # accent, units) — mirrors main.py's startup so a "high contrast" config shows
 # up in the shots rather than the default charcoal theme.
@@ -167,6 +175,28 @@ def race(name, preset, cfg, **overrides):
     random.seed(42)
     mgr  = _manager(cfg)
     data = _snapshot(preset, 'race')
+    for k, v in overrides.items():
+        setattr(data, k, v)
+    mgr.update(data)
+    mgr.render(screen)
+    _save(name)
+
+
+def results_wait(name, preset, cfg, grid=7, position=4,
+                 finish_status='finished', **overrides):
+    """The race-end hold. Two frames, because the screen reports a *move*:
+    the grid slot is accumulated in SessionHistory from the first frame of the
+    race and is long gone from the telemetry snapshot by the finish."""
+    random.seed(42)
+    mgr = _manager(cfg)
+
+    start = _snapshot(preset, 'race')
+    start.position = grid
+    mgr.update(start)
+
+    data = _snapshot(preset, 'race')
+    data.position, data.finish_status = position, finish_status
+    data.speed, data.rpm, data.gear, data.throttle = 0.0, 0, 'N', 0.0
     for k, v in overrides.items():
         setattr(data, k, v)
     mgr.update(data)
@@ -514,8 +544,11 @@ qualifying('formula1_qualifying',      'f1', 'formula1_qualifying.json')
 
 # F1 2026
 race('formula1_2026_race',             'f1_26', 'formula1_2026_race.json')
-race('formula1_2026_race_results_pending', 'f1_26', 'formula1_2026_race.json',
-     finish_status='finished', speed=0.0, rpm=0, gear='N', throttle=0.0)
+results_wait('formula1_2026_race_results_pending', 'f1_26',
+             'formula1_2026_race.json', grid=7, position=4, total_cars=20)
+results_wait('formula1_2026_race_results_dnf', 'f1_26',
+             'formula1_2026_race.json', grid=7, position=4,
+             finish_status='dnf')
 race('formula1_2026_race_results_saved',   'f1_26', 'formula1_2026_race.json',
      finish_status='finished', classification_received=True,
      speed=0.0, rpm=0, gear='N', throttle=0.0)
@@ -740,8 +773,12 @@ def debrief_shots():
     DebriefScreen(QUESTIONS['invalid_cause'], 3, 3).render(screen)
     _save('debrief_question')
     # The follow-up a FRUSTRATED driver gets in place of the data-derived
-    # reaction (sessionlog.debrief.revise_after_feeling).
-    DebriefScreen(QUESTIONS['frustration'], 3, 3).render(screen)
+    # reaction (sessionlog.debrief.revise_after_feeling). Multi-select, shown
+    # mid-answer — the state that carries the DONE bar and the selected chips.
+    view = DebriefScreen(QUESTIONS['frustration'], 3, 3)
+    view.toggle('lockups')
+    view.toggle('inconsistent')
+    view.render(screen)
     _save('debrief_frustration')
 
 

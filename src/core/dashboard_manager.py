@@ -162,6 +162,9 @@ class DashboardManager:
         # Race-end results state: None | "pending" | "saved"
         self._results_state: str | None = None
         self._finish_status: str = ""
+        self._total_cars: int = 0
+        self._flag: str = ""
+        self._safety_car: str = ""
         self._results_font = None
         self._results_fonts = None
 
@@ -185,6 +188,9 @@ class DashboardManager:
         self._paused = data.game_paused
         self._results_state = _results_state(data)
         self._finish_status = data.finish_status
+        self._total_cars = int(data.total_cars)
+        self._flag = data.flag
+        self._safety_car = data.safety_car
         self._session.update(data)
         # A forced config pins the dashboard for the whole run — without this
         # the first frame's car_class/session_type resolves a config and
@@ -194,6 +200,13 @@ class DashboardManager:
             self._auto_switch(data)
         if self._current_dashboard:
             self._current_dashboard.update(data)
+
+    @property
+    def session(self) -> SessionHistory:
+        """The accumulated session state (see core.session_history). App reads
+        it for signals that only make sense over time, e.g. whether the car
+        has turned a wheel yet."""
+        return self._session
 
     @property
     def results_state(self) -> str | None:
@@ -216,6 +229,13 @@ class DashboardManager:
             self._current_dashboard.render(surface)
         else:
             self._render_waiting(surface)
+
+        # Flags ring the whole screen rather than sitting in a corner chip —
+        # drawn here, over the finished dashboard, so every layout and every
+        # game gets it without a widget in its config (see flag.draw_flag_edge).
+        from dashboard.widgets.flag import draw_flag_edge
+        draw_flag_edge(surface, self._flag, self._safety_car)
+
         if self._load_error:
             self._render_error_banner(surface)
         if self._results_state:
@@ -226,48 +246,89 @@ class DashboardManager:
     def _render_results_wait(self, surface: pygame.Surface) -> None:
         """Full-screen hold between crossing the line and the classification.
 
+        Leads with the **result** — the position on the road is known the
+        moment the flag falls, and a screen that only says "waiting" throws
+        away the one thing the driver just earned. The wait is demoted to a
+        footnote under it, which is also the honest reading: the classification
+        adds penalties and confirms, it does not decide where you crossed.
+
         Kept in the manager rather than App's modal slot because it is not a
         modal — there is nothing to dismiss and nothing to answer. It ends by
         itself when the packet arrives, and App turns that into the summary.
         """
-        from dashboard.widgets.design_system import AMBER, BG, TEXT, TEXT3, TEXT4
-        from dashboard.widgets.fonts import load_ui
+        from dashboard.widgets.design_system import (AMBER, BG, GREEN, RED,
+                                                     TEXT, TEXT3, TEXT4)
+        from dashboard.widgets.fonts import load_display, load_ui
 
         if self._results_fonts is None:
             self._results_fonts = {
-                'hdr':   load_ui(13),
-                'title': load_ui(30),
-                'label': load_ui(16),
-                'hint':  load_ui(12),
+                'hdr':    load_ui(13),
+                'pos':    load_display(96),
+                'title':  load_ui(30),
+                'caption': load_ui(15),
+                'label':  load_ui(16),
+                'hint':   load_ui(12),
             }
         fonts = self._results_fonts
 
         surface.fill(BG)
         w, h = surface.get_size()
-        cx, cy = w // 2, h // 2
+        cx = w // 2
 
         hdr = fonts['hdr'].render("SHFONIC DASH", True, TEXT4)
-        surface.blit(hdr, hdr.get_rect(center=(cx, 28)))
+        surface.blit(hdr, hdr.get_rect(center=(cx, 26)))
 
-        headline = _FINISH_HEADLINES.get(self._finish_status, "RACE OVER")
-        title = fonts['title'].render(headline, True, AMBER)
-        surface.blit(title, title.get_rect(center=(cx, cy - 55)))
+        position = self._session.position_at_finish
+        classified = self._finish_status == "finished" and position > 0
+
+        if classified:
+            caption = fonts['caption'].render("FINISHED ON TRACK", True, TEXT3)
+            surface.blit(caption, caption.get_rect(center=(cx, 84)))
+
+            pos = fonts['pos'].render(f"P{position}", True, AMBER)
+            surface.blit(pos, pos.get_rect(center=(cx, 152)))
+
+            if self._total_cars > 0:
+                of = fonts['hint'].render(f"of {self._total_cars}", True, TEXT4)
+                surface.blit(of, of.get_rect(center=(cx, 208)))
+
+            gained = self._session.start_position - position
+            if self._session.start_position > 0 and gained != 0:
+                colour = GREEN if gained > 0 else RED
+                verb   = "UP" if gained > 0 else "DOWN"
+                places = "PLACE" if abs(gained) == 1 else "PLACES"
+                move = fonts['caption'].render(
+                    f"{verb} {abs(gained)} {places} FROM P{self._session.start_position}",
+                    True, colour)
+                surface.blit(move, move.get_rect(center=(cx, 236)))
+            elif self._session.start_position > 0:
+                held = fonts['caption'].render(
+                    f"HELD P{self._session.start_position}", True, TEXT3)
+                surface.blit(held, held.get_rect(center=(cx, 236)))
+        else:
+            # No place to celebrate — a DNF, a DSQ, or a source that never
+            # reported a position. Say what happened instead.
+            headline = _FINISH_HEADLINES.get(self._finish_status, "RACE OVER")
+            title = fonts['title'].render(headline, True, AMBER)
+            surface.blit(title, title.get_rect(center=(cx, 160)))
 
         dim = tuple(max(0, int(c * 0.30)) for c in AMBER)
-        pygame.draw.line(surface, dim, (cx - 120, cy - 22), (cx + 120, cy - 22), 1)
+        pygame.draw.line(surface, dim, (cx - 150, 276), (cx + 150, 276), 1)
 
-        dot_y = cy + 8
+        dot_y = 306
         _draw_wait_dots(surface, cx, dot_y, AMBER)
 
-        lbl = fonts['label'].render("Waiting for the final classification",
-                                    True, TEXT)
-        surface.blit(lbl, lbl.get_rect(center=(cx, dot_y + 52)))
+        lbl = fonts['label'].render(
+            "Confirming the final classification", True, TEXT)
+        surface.blit(lbl, lbl.get_rect(center=(cx, dot_y + 44)))
 
         for i, line in enumerate((
+                "Penalties can still change this result."
+                if classified else
                 "Stay on the game's results screen until it arrives.",
                 "Your summary opens here as soon as it does.")):
             hint = fonts['hint'].render(line, True, TEXT3 if i == 0 else TEXT4)
-            surface.blit(hint, hint.get_rect(center=(cx, dot_y + 86 + i * 22)))
+            surface.blit(hint, hint.get_rect(center=(cx, dot_y + 76 + i * 22)))
 
     def _render_results_banner(self, surface: pygame.Surface) -> None:
         from dashboard.widgets.fonts import load_ui

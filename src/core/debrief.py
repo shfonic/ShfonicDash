@@ -87,6 +87,10 @@ def build_debrief(csv_path: str) -> tuple[list, str] | None:
 def append_debrief(csv_path: str, answers: dict) -> bool:
     """Append D rows to a closed session CSV and refresh its index row.
 
+    A value may be a single answer id or a list of them (multi-select
+    questions), which is written as one D row per answer — the format has
+    always been one answer per row, so several is not a new shape.
+
     The records index re-scans files whose size/mtime changed, so the
     next sync() heals the row automatically; we nudge it here so the
     change is visible immediately.
@@ -97,7 +101,8 @@ def append_debrief(csv_path: str, answers: dict) -> bool:
         with open(csv_path, "a", newline="") as f:
             writer = csv.writer(f)
             for qid, aid in answers.items():
-                writer.writerow(["D", qid, aid])
+                for one in (aid if isinstance(aid, (list, tuple)) else [aid]):
+                    writer.writerow(["D", qid, one])
     except OSError:
         log.exception(f"debrief: could not append to {csv_path}")
         return False
@@ -137,12 +142,21 @@ def _draw_face(screen, idx: int, cx: int, cy: int):
 
 
 class DebriefScreen:
-    """Renders one question and hit-tests its option buttons."""
+    """Renders one question and hit-tests its option buttons.
+
+    Most questions take one tap and move on. A **multi-select** question
+    (`sessionlog.debrief.is_multi` — frustration, rewind causes) instead
+    toggles its options and waits for DONE, because those two are asked
+    precisely when there was more than one thing going on.
+    """
 
     def __init__(self, question: dict, step: int, total: int,
                  sub: str = "", width: int = 800, height: int = 480):
         from dashboard.widgets.fonts import load_ui
+        from sessionlog.debrief import is_multi
         self._q = question
+        self._multi = is_multi(question)
+        self._selected: list = []
         self._step, self._total = step, total
         self._sub = sub
         self._w, self._h = width, height
@@ -160,6 +174,10 @@ class DebriefScreen:
         bw = (self._w - 2 * _PAD - gap * (cols - 1)) // cols
         bh = 150 if rows == 1 else 120
         y0 = 170 if rows == 1 else 150
+        if self._multi:
+            # Shorter buttons, lifted, to clear the DONE bar along the bottom.
+            bh -= 22
+            y0 -= 10
         out = []
         for i, (aid, label) in enumerate(self._q["options"]):
             r, c = divmod(i, cols)
@@ -171,14 +189,40 @@ class DebriefScreen:
     def skip_rect(self) -> pygame.Rect:
         return pygame.Rect(self._w - 240, 8, 232, 40)
 
+    def done_rect(self) -> pygame.Rect:
+        """The confirm bar — only meaningful for a multi-select question."""
+        return pygame.Rect(_PAD, self._h - 62, self._w - 2 * _PAD, 48)
+
+    @property
+    def selected(self) -> list:
+        """Answer ids chosen so far, in the order they were tapped."""
+        return list(self._selected)
+
     def hit(self, pos) -> str | None:
-        """Answer id at pos, "skip", or None."""
+        """Answer id at pos, "skip", "done", or None.
+
+        On a multi-select question an option id is a *toggle* that the caller
+        should feed back with `toggle()`; the answer is only complete at
+        "done".
+        """
         if self.skip_rect().collidepoint(pos):
             return "skip"
+        if self._multi and self.done_rect().collidepoint(pos):
+            return "done"
         for aid, _label, rect in self._rects:
             if rect.collidepoint(pos):
                 return aid
         return None
+
+    @property
+    def multi(self) -> bool:
+        return self._multi
+
+    def toggle(self, aid: str) -> None:
+        if aid in self._selected:
+            self._selected.remove(aid)
+        else:
+            self._selected.append(aid)
 
     def render(self, screen: pygame.Surface) -> None:
         from dashboard.widgets import design_system as DS
@@ -192,23 +236,42 @@ class DebriefScreen:
 
         q = self._f_q.render(self._q["text"], True, DS.TEXT)
         screen.blit(q, (_PAD, 64))
-        if self._sub:
-            s = self._f_sub.render(self._sub, True, DS.TEXT3)
+        sub = self._sub
+        if self._multi and not sub:
+            # Say so, once, where the sub-line already lives — a grid of
+            # buttons that happens to allow several taps is not self-evident.
+            sub = "Pick as many as apply"
+        if sub:
+            s = self._f_sub.render(sub, True, DS.TEXT3)
             screen.blit(s, (_PAD, 64 + q.get_height() + 6))
 
         is_feeling = self._q["id"] == "feeling"
         for i, (aid, label, rect) in enumerate(self._rects):
             # Outlined, alternating the cut corner along the row so six
             # answers do not read as six identical boxes.
-            DS.draw_chamfered(screen, rect, DS.BORDER,
+            chosen = aid in self._selected
+            DS.draw_chamfered(screen, rect,
+                              DS.AMBER if chosen else DS.BORDER,
                               (0, 18, 0, 18) if i % 2 == 0 else (18, 0, 18, 0),
-                              glass=True)
-            t = self._f_opt.render(label.upper(), True, DS.TEXT)
+                              width=2 if chosen else 1, glass=True)
+            t = self._f_opt.render(label.upper(), True,
+                                   DS.AMBER if chosen else DS.TEXT)
             if is_feeling:
                 _draw_face(screen, i, rect.centerx, rect.y + 44)
                 screen.blit(t, t.get_rect(centerx=rect.centerx, y=rect.y + 78))
             else:
                 screen.blit(t, t.get_rect(center=rect.center))
+
+        if self._multi:
+            n = len(self._selected)
+            rect = self.done_rect()
+            live = n > 0
+            DS.draw_chamfered(screen, rect, DS.AMBER if live else DS.BORDER,
+                              (0, 18, 0, 18), width=2 if live else 1,
+                              glass=True)
+            text = f"DONE  ·  {n} SELECTED" if live else "DONE"
+            t = self._f_opt.render(text, True, DS.AMBER if live else DS.TEXT3)
+            screen.blit(t, t.get_rect(center=rect.center))
 
 
 class DebriefOverlay:
@@ -248,12 +311,25 @@ class DebriefOverlay:
         if hit is None:
             return False   # dead space — stay on this question
         qid = self._questions[self._idx]["id"]
-        self._answers[qid] = hit
-        if qid == "feeling":
-            # The rest of the debrief follows the driver, not the data —
-            # see sessionlog.debrief.revise_after_feeling.
-            from sessionlog.debrief import revise_after_feeling
-            self._questions = revise_after_feeling(self._questions, hit)
+
+        if hit != "done" and self._view.multi:
+            # A multi-select option is a toggle: stay on the question until
+            # DONE. Nothing is recorded yet.
+            self._view.toggle(hit)
+            return False
+
+        if hit == "done":
+            chosen = self._view.selected
+            if chosen:
+                self._answers[qid] = chosen
+        else:
+            self._answers[qid] = hit
+            if qid == "feeling":
+                # The rest of the debrief follows the driver, not the data —
+                # see sessionlog.debrief.revise_after_feeling.
+                from sessionlog.debrief import revise_after_feeling
+                self._questions = revise_after_feeling(self._questions, hit)
+
         self._idx += 1
         if self._idx >= len(self._questions):
             self.finish()
@@ -296,11 +372,19 @@ def run_debrief_screen(screen: pygame.Surface, questions: list, sub: str,
                     hit = view.hit(flip_pos(event.pos, flip))
                     if hit == "skip":
                         return answers
-                    if hit is not None:
+                    if hit is None:
+                        continue
+                    if hit != "done" and view.multi:
+                        view.toggle(hit)      # stay on it until DONE
+                        continue
+                    if hit == "done":
+                        if view.selected:
+                            answers[question["id"]] = view.selected
+                    else:
                         answers[question["id"]] = hit
                         if question["id"] == "feeling":
                             questions = revise_after_feeling(questions, hit)
-                        answered = True
+                    answered = True
             view.render(screen)
             flip_surface(screen, flip)
             pygame.display.flip()

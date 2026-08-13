@@ -103,6 +103,11 @@ Output session dict shape:
     "debrief":   { question_id: answer_id, ... },  # driver debrief D rows
                                                    # (v0.6.0+; {} when absent —
                                                    # see sessionlog.debrief)
+    "debrief_multi": { question_id: [answer_id, ...] },  # every answer, in
+                                                   # order — multi-select
+                                                   # questions repeat the D
+                                                   # row. Use debrief.answers_for()
+                                                   # rather than either directly.
     "summary":   { "fastest_lap", "avg_clean_lap", "std_dev",     # floats | None (from Z rows)
                    "invalid_laps", "rewinds", "restarts" },       # ints | None
     "rewinds_reliable": bool,   # False for pre-v0.1.133 files with pit events:
@@ -617,7 +622,8 @@ def _is_typed_format(csv_text):
 
 def _parse_typed(csv_text, filename=""):
     (meta, grid, lap_rows, standings, event_rows, summary_raw,
-     debrief, focus, objectives, paths, wpaths) = _parse_typed_rows(csv_text)
+     debrief, debrief_multi, focus, objectives,
+     paths, wpaths) = _parse_typed_rows(csv_text)
 
     car_name        = meta.get("car_name") or None
     car_class       = meta.get("car_class", "")
@@ -706,6 +712,7 @@ def _parse_typed(csv_text, filename=""):
         "standings":      standings,
         "summary":        summary,
         "debrief":        debrief,   # {question_id: answer_id} from D rows
+        "debrief_multi":  debrief_multi,  # {question_id: [answer_id, ...]}
         "focus":          focus,     # driver-selected focus id ('' none) from the F row
         "objectives":     objectives,  # tracked objectives from O rows
         "rewinds_reliable": rewinds_reliable,
@@ -1031,6 +1038,7 @@ def _parse_flat(csv_text, filename=""):
         "standings":      [],
         "summary":        {},
         "debrief":        {},
+        "debrief_multi":  {},     # flat format predates the D row
         "focus":          None,   # flat format predates the F row
         "objectives":     [],     # flat format predates the O row
         "rewinds_reliable": True,   # no events, so nothing spurious
@@ -1134,7 +1142,12 @@ def _parse_typed_rows(csv_text):
     standings = []
     events    = []
     summary   = {}
-    debrief   = {}
+    debrief   = {}     # question_id -> answer_id (last wins, as it always has)
+    # question_id -> [answer_id, ...]: multi-select questions are repeated D
+    # rows, so the single-valued view above can only show one of them. Kept
+    # alongside rather than replacing it — every existing consumer, here and
+    # in the companion, is written against a plain string.
+    debrief_multi = {}
     focus     = None   # driver-selected focus id from the F row
     objectives = []    # tracked objectives (O rows) — see sessionlog.objectives
     paths     = {}   # lap_num -> [offset metres per station] from P rows
@@ -1149,6 +1162,9 @@ def _parse_typed_rows(csv_text):
         if   t == "S":  meta[row[1]] = row[2]
         elif t == "D" and len(row) >= 3:
             debrief[row[1]] = row[2]
+            seen = debrief_multi.setdefault(row[1], [])
+            if row[2] not in seen:   # a re-run debrief can repeat a row
+                seen.append(row[2])
         elif t == "F" and len(row) >= 2:
             focus = row[1]
         elif t == "O" and len(row) >= 2:
@@ -1174,7 +1190,7 @@ def _parse_typed_rows(csv_text):
         # silently ignore unknown row types
 
     return (meta, grid, lap_rows, standings, events, summary, debrief,
-            focus, objectives, paths, wpaths)
+            debrief_multi, focus, objectives, paths, wpaths)
 
 
 def _path_lap_num(row):
@@ -1457,7 +1473,8 @@ def _empty_session(filename):
         "game": "", "game_name": "",
         "weather": "", "air_temp": None, "track_temp": None,
         "best_lap_time": None, "laps": [], "events": [], "grid": [], "standings": [],
-        "summary": {}, "debrief": {}, "focus": None, "objectives": [],
+        "summary": {}, "debrief": {}, "debrief_multi": {},
+        "focus": None, "objectives": [],
         "rewinds_reliable": True,
     }
 

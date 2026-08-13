@@ -69,21 +69,63 @@ def test_the_wait_replaces_the_dashboard_rather_than_annotating_it(monkeypatch):
     assert drawn == []
 
 
+def _racing(**kwargs):
+    """A race frame. car_class matters: without one that resolves a config,
+    _auto_switch resets SessionHistory on every single frame."""
+    return TelemetryData(session_type="race", car_class="formula1", **kwargs)
+
+
+def _open_race(mgr):
+    """Feed the frame that opens the session. update() runs SessionHistory
+    before _auto_switch, so the frame a session starts on is accumulated and
+    then reset away — harmless live (position is 0 until the participant data
+    lands, which is why start_position takes the first *non-zero* one) but a
+    test that squeezes a race into two frames loses the first."""
+    mgr.update(_racing())
+
+
+def test_the_wait_reports_the_move_not_just_the_place():
+    """The screen leads with the result, and the result is a *move* — the grid
+    slot is gone from the snapshot by the finish, so it comes from
+    SessionHistory, which accumulated it at the start of the race."""
+    mgr = DashboardManager(800, 480)
+    _open_race(mgr)
+    mgr.update(_racing(position=7, total_cars=20))
+    mgr.update(_racing(position=4, total_cars=20, finish_status="finished"))
+
+    assert mgr._session.start_position == 7
+    assert mgr._session.position_at_finish == 4
+    mgr.render(pygame.Surface((800, 480)))   # must not raise
+
+
+def test_the_finishing_place_is_held_against_later_frames():
+    """Cars still circulating keep the live position field moving; what the
+    driver did is where they were when the result was decided."""
+    mgr = DashboardManager(800, 480)
+    _open_race(mgr)
+    mgr.update(_racing(position=4, finish_status="finished"))
+    mgr.update(_racing(position=9, finish_status="finished"))
+    assert mgr._session.position_at_finish == 4
+
+
 @pytest.mark.parametrize("status", ["finished", "dnf", "dsq", "retired",
                                     "not_classified", "some_new_status"])
 def test_the_wait_renders_for_every_finish_status(status):
     """Every result reaches this screen, including ones with no headline of
-    their own — an unmapped status must fall back, not blank the title."""
+    their own — an unmapped status must fall back, not blank the title. Only
+    "finished" gets a position; the rest must still say something."""
     surface = pygame.Surface((800, 480))
     surface.fill((255, 0, 255))
     mgr = DashboardManager(800, 480)
-    mgr.update(TelemetryData(session_type="race", finish_status=status))
+    mgr.update(_racing(position=4, total_cars=20, finish_status=status))
     mgr.render(surface)
 
     assert surface.get_at((0, 0))[:3] != (255, 0, 255)      # background painted
-    # Something legible in the headline band, not an empty screen.
-    band = [surface.get_at((x, 185))[:3] for x in range(100, 700, 3)]
-    assert len(set(band)) > 1
+    # The result band (headline or position) carries ink, not just background.
+    bg  = surface.get_at((0, 0))[:3]
+    ink = sum(1 for y in range(70, 250) for x in range(100, 700, 3)
+              if surface.get_at((x, y))[:3] != bg)
+    assert ink > 100
 
 
 # ── swipe cycle ──────────────────────────────────────────────────────────────
