@@ -7,10 +7,27 @@ import random
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'src'))
 
+# Render headless, always — never on whatever driver the shell happens to give.
+# macOS `cocoa` hands back a display surface WITH an alpha channel; `dummy`,
+# and the Pi, do not. On one that has it, `gfxdraw` writes a reduced alpha on
+# every anti-aliased edge pixel alongside the correct blended RGB. Nothing is
+# wrong on screen — the app looks right live, because the screen shows the RGB
+# — but `image.save` keeps the alpha, so each saved segment is traced by
+# semi-transparent pixels and a viewer composites its own page through them.
+#
+# It cannot be repaired at save time either: blitting that surface onto an
+# opaque one makes pygame apply the per-pixel alpha, blending those same edges
+# toward the destination instead of leaving them alone. The only fix is to not
+# have the channel in the first place.
+os.environ['SDL_VIDEODRIVER'] = 'dummy'
+
 import pygame
 
 pygame.init()
 screen = pygame.display.set_mode((800, 480))
+assert screen.get_masks()[3] == 0, (
+    'display surface has an alpha channel — gfxdraw will not anti-alias '
+    'against the background on it')
 
 # Render every screenshot with the user's saved appearance settings (theme,
 # accent, units) — mirrors main.py's startup so a "high contrast" config shows
@@ -40,7 +57,18 @@ def _manager(cfg_file):
 
 
 def _save(name):
-    pygame.image.save(screen, os.path.join(OUT, f'{name}.png'))
+    """Save the frame as an opaque 24-bit PNG.
+
+    A belt-and-braces second line after the `dummy` driver above: that already
+    guarantees a display surface with no alpha channel, so this blit is a plain
+    copy (verified — the output is pixel-identical either way). It exists so a
+    future change that reintroduces an alpha channel produces a flattened file
+    rather than a silently transparent one, and so the same rule holds here as
+    for the offscreen surfaces in `core/history_browser.py`.
+    """
+    frame = pygame.Surface(screen.get_size(), depth=24)
+    frame.blit(screen, (0, 0))
+    pygame.image.save(frame, os.path.join(OUT, f'{name}.png'))
     print(f'  {name}.png')
 
 
@@ -711,6 +739,10 @@ def debrief_shots():
     _save('debrief_feeling')
     DebriefScreen(QUESTIONS['invalid_cause'], 3, 3).render(screen)
     _save('debrief_question')
+    # The follow-up a FRUSTRATED driver gets in place of the data-derived
+    # reaction (sessionlog.debrief.revise_after_feeling).
+    DebriefScreen(QUESTIONS['frustration'], 3, 3).render(screen)
+    _save('debrief_frustration')
 
 
 debrief_shots()

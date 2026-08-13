@@ -8,6 +8,7 @@ from sessionlog.debrief import (
     answer_label,
     debrief_lines,
     debrief_qa,
+    revise_after_feeling,
     select_questions,
 )
 from sessionlog.parser import parse
@@ -94,6 +95,73 @@ class TestSelectQuestions:
 
     def test_corner_trouble_base_text_has_no_raw_placeholder(self):
         assert "{location}" not in QUESTIONS["corner_trouble"]["text"]
+
+
+class TestReviseAfterFeeling:
+    """The feeling answer re-plans the rest of the debrief.
+
+    Reported from a real hotlap: the driver tapped FRUSTRATED and was then
+    asked "new personal best — what made the difference?", with no way to say
+    they had been locking up and couldn't string a lap together.
+    """
+
+    def _plan(self, feeling, facts=None, **kw):
+        planned = select_questions(facts if facts is not None else _facts(), **kw)
+        return [q["id"] for q in revise_after_feeling(planned, feeling)]
+
+    def test_frustrated_replaces_the_pb_question(self):
+        assert self._plan("frustrated", _facts(), prior_best=99.0) == [
+            "feeling", "goal", "frustration"]
+
+    def test_frustrated_replaces_any_data_reaction(self):
+        for facts in (_facts(valid_lap_count=5), _facts(rewind_count=4),
+                      _facts(best_lap_time=88.8)):
+            assert self._plan("frustrated", facts)[-1] == "frustration"
+
+    def test_frustrated_asks_it_even_when_nothing_else_triggered(self):
+        # A clean, unremarkable session normally gets no reaction at all —
+        # but a frustrated driver still has something to say.
+        assert self._plan("frustrated", _facts()) == [
+            "feeling", "goal", "frustration"]
+
+    def test_a_committed_focus_still_drops_the_goal(self):
+        assert self._plan("frustrated", _facts(), focus_id="clean") == [
+            "feeling", "frustration"]
+
+    def test_positive_feelings_leave_the_plan_alone(self):
+        for feeling in ("great", "good", "neutral"):
+            assert self._plan(feeling, _facts(), prior_best=99.0) == [
+                "feeling", "goal", "pb_change"]
+
+    def test_tired_is_not_treated_as_frustration(self):
+        """Tired describes the driver, not the session — there is no cause
+        to name, so the data reaction is still the more useful question."""
+        assert self._plan("tired", _facts(), prior_best=99.0)[-1] == "pb_change"
+
+    def test_never_exceeds_three_questions(self):
+        assert len(self._plan("frustrated", _facts(valid_lap_count=5,
+                                                   rewind_count=4),
+                              prior_best=99.0)) == 3
+
+    def test_is_idempotent(self):
+        planned = select_questions(_facts(), prior_best=99.0)
+        once = revise_after_feeling(planned, "frustrated")
+        assert [q["id"] for q in revise_after_feeling(once, "frustrated")] == [
+            q["id"] for q in once]
+
+    def test_tolerates_junk(self):
+        assert revise_after_feeling([], "frustrated")[-1]["id"] == "frustration"
+        assert revise_after_feeling(None, "frustrated")[-1]["id"] == "frustration"
+        planned = select_questions(_facts())
+        assert revise_after_feeling(planned, None) == planned
+        assert revise_after_feeling(planned, "") == planned
+
+    def test_the_answer_reaches_the_share_text(self):
+        session = parse("S,game,f1_25\nH,lap_num,lap_time\nL,1,88.5\n"
+                        "D,feeling,frustrated\nD,frustration,lockups\n")
+        lines = debrief_lines(session)
+        assert any("frustrated" in ln for ln in lines)
+        assert any("locking up" in ln for ln in lines)
 
 
 class TestSessionTypeReactions:

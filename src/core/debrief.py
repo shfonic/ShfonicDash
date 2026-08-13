@@ -247,7 +247,13 @@ class DebriefOverlay:
             return True
         if hit is None:
             return False   # dead space — stay on this question
-        self._answers[self._questions[self._idx]["id"]] = hit
+        qid = self._questions[self._idx]["id"]
+        self._answers[qid] = hit
+        if qid == "feeling":
+            # The rest of the debrief follows the driver, not the data —
+            # see sessionlog.debrief.revise_after_feeling.
+            from sessionlog.debrief import revise_after_feeling
+            self._questions = revise_after_feeling(self._questions, hit)
         self._idx += 1
         if self._idx >= len(self._questions):
             self.finish()
@@ -266,12 +272,19 @@ def run_debrief_screen(screen: pygame.Surface, questions: list, sub: str,
                        flip: bool = False, fps: int = 30) -> dict:
     """Blocking debrief flow. Returns {question_id: answer_id} — possibly
     partial (skip keeps earlier answers) or empty."""
+    from sessionlog.debrief import revise_after_feeling
+
     answers: dict = {}
     clock = pygame.time.Clock()
-    total = len(questions)
-    for step, question in enumerate(questions, start=1):
-        view = DebriefScreen(question, step, total,
-                             sub if step == 1 else "")
+    # The list is re-planned once the feeling is known, so it cannot be a
+    # fixed-length for-loop: the step counter and the remaining questions
+    # both come from the current plan.
+    questions = list(questions)
+    idx = 0
+    while idx < len(questions):
+        question = questions[idx]
+        view = DebriefScreen(question, idx + 1, len(questions),
+                             sub if idx == 0 else "")
         answered = False
         while not answered:
             for event in pygame.event.get():
@@ -285,9 +298,12 @@ def run_debrief_screen(screen: pygame.Surface, questions: list, sub: str,
                         return answers
                     if hit is not None:
                         answers[question["id"]] = hit
+                        if question["id"] == "feeling":
+                            questions = revise_after_feeling(questions, hit)
                         answered = True
             view.render(screen)
             flip_surface(screen, flip)
             pygame.display.flip()
             clock.tick(fps)
+        idx += 1
     return answers

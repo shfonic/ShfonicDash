@@ -104,6 +104,38 @@ class TestDebriefOverlay:
         d = self._debrief_of(path)
         assert "feeling" in d and "goal" not in d
 
+    def _tap_feeling(self, ov, answer_id):
+        for aid, _lbl, rect in ov._view._rects:
+            if aid == answer_id:
+                return ov.tap(rect.center)
+        raise AssertionError(f"no {answer_id!r} option on the feeling screen")
+
+    def test_frustrated_re_plans_the_remaining_questions(self, tmp_path):
+        """The overlay must re-plan mid-flow, not just at build time — the
+        session that prompted this had 2 invalid laps, so the plan was
+        feeling → goal → invalid_cause before the driver said anything."""
+        path, ov = self._overlay(tmp_path)
+        assert "frustration" not in [q["id"] for q in ov._questions]
+        self._tap_feeling(ov, "frustrated")
+        assert [q["id"] for q in ov._questions] == [
+            "feeling", "goal", "frustration"]
+
+    def test_a_positive_feeling_leaves_the_plan_alone(self, tmp_path):
+        path, ov = self._overlay(tmp_path)
+        before = [q["id"] for q in ov._questions]
+        self._tap_feeling(ov, "good")
+        assert [q["id"] for q in ov._questions] == before
+
+    def test_the_frustration_answer_is_written(self, tmp_path):
+        path, ov = self._overlay(tmp_path)
+        self._tap_feeling(ov, "frustrated")
+        done = False
+        while not done:
+            done = ov.tap(ov._view._rects[0][2].center)
+        d = self._debrief_of(path)
+        assert d.get("feeling") == "frustrated"
+        assert d.get("frustration") == "lockups"
+
     def test_dead_space_tap_stays_on_question(self, tmp_path):
         path, ov = self._overlay(tmp_path)
         assert ov.tap((400, 470)) is False

@@ -785,3 +785,53 @@ def test_no_p_rows_without_map(tmp_path):
     rows = _rows(lg)
     assert not [r for r in rows if r and r[0] == "P"]
     assert [r for r in rows if r and r[0] == "L"]   # laps still logged
+
+
+# ── finish(): the classification packet ends the race ────────────────────────
+
+def _race_to_the_flag(lg):
+    """Two racing laps and the finish frame — a race sitting on its results
+    screen, which the game keeps reporting as a live race session."""
+    _tick(lg, session_type="race", lap_number=1, lap_time=10.0)
+    _tick(lg, session_type="race", lap_number=2, lap_time=0.2, last_lap=90.0)
+    _tick(lg, session_type="race", lap_number=2, lap_time=60.0)
+    _tick(lg, session_type="race", lap_number=2, lap_time=0.1, last_lap=91.5,
+          finish_status="finished")
+
+
+def test_finish_closes_the_file_and_writes_the_summary(logger):
+    _race_to_the_flag(logger)
+    path = logger.finish()
+
+    assert path is not None
+    assert logger.active_file is None
+    with open(path, newline="") as f:
+        rows = list(csv.reader(f))
+    assert _rows_of_type(rows, "Z")          # closed properly, not abandoned
+    assert len(_rows_of_type(rows, "L")) == 2
+
+
+def test_finish_does_not_reopen_while_the_results_screen_is_up(logger):
+    """close() forgets the session type so a file always reopens — here that
+    would be an empty second copy of the race the driver just finished."""
+    _race_to_the_flag(logger)
+    path = logger.finish()
+
+    for _ in range(5):
+        _tick(logger, session_type="race", lap_number=2, lap_time=0.1,
+              finish_status="finished", classification_received=True)
+    assert logger.active_file is None
+
+    import os
+    logs_dir = os.path.dirname(path)
+    assert os.listdir(logs_dir) == [os.path.basename(path)]
+
+
+def test_the_seal_lifts_when_the_game_moves_on(logger):
+    """A restart of the same race, or any new session, clears finish_status —
+    the only signal that the results screen is behind us."""
+    _race_to_the_flag(logger)
+    logger.finish()
+
+    _tick(logger, session_type="race", lap_number=1, lap_time=1.0)
+    assert logger.active_file is not None

@@ -40,6 +40,12 @@ class DriveAwayDetector:
     update() returns True once speed has stayed above the threshold for
     `frames` consecutive updates — brief blips (grid teleports, replay
     scrubbing) don't dismiss the summary.
+
+    A **paused** game is never driving away, whatever the speed field says.
+    F1 freezes the last packet while its menu is open, so a hotlap ended at
+    speed keeps reporting that speed indefinitely: the summary appeared when
+    the session closed and this dismissed it — along with the queued debrief
+    — about half a second later, leaving the paused dashboard on screen.
     """
 
     def __init__(self, speed_kmh: float = _DRIVE_SPEED_KMH,
@@ -48,11 +54,11 @@ class DriveAwayDetector:
         self._frames    = frames
         self._count     = 0
 
-    def update(self, speed_kmh: float) -> bool:
-        if speed_kmh > self._speed_kmh:
-            self._count += 1
-        else:
+    def update(self, speed_kmh: float, paused: bool = False) -> bool:
+        if paused or speed_kmh <= self._speed_kmh:
             self._count = 0
+        else:
+            self._count += 1
         return self._count >= self._frames
 
 

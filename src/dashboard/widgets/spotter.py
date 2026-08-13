@@ -63,15 +63,24 @@ def car_corners(right: float, ahead: float, rel_yaw: float,
     Corners of a car rectangle centred at (right, ahead) in player-local
     metres, rotated by rel_yaw (opponent yaw − player heading; 0 = pointing
     the same way as the player). Returns [(right, ahead), …] × 4.
+
+    **Direction of rotation follows `to_local`'s handedness.** Projecting an
+    opponent's nose (sin y, cos y) onto that local basis gives
+    (−sin(y − h), cos(y − h)): because yaw increases toward world +X and local
+    "right" points along −X, a rising rel_yaw swings the nose toward *negative*
+    right. So the rotation here runs the opposite way to the textbook
+    right-handed matrix — with +sin the cars steered visibly the wrong way, a
+    car turning left leaning right, while sitting in the correct place.
     """
     sin_r, cos_r = math.sin(rel_yaw), math.cos(rel_yaw)
     half_l, half_w = length / 2.0, width / 2.0
     corners = []
     for cw, cl in ((-half_w, half_l), (half_w, half_l),
                    (half_w, -half_l), (-half_w, -half_l)):
-        # Local car axes: +cl towards its own nose, +cw to its own right.
-        corners.append((right + cw * cos_r + cl * sin_r,
-                        ahead - cw * sin_r + cl * cos_r))
+        # Local car axes: +cl towards its own nose (−sin_r, cos_r),
+        # +cw to its own right (cos_r, sin_r).
+        corners.append((right + cw * cos_r - cl * sin_r,
+                        ahead + cw * sin_r + cl * cos_r))
     return corners
 
 

@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """
-Sync the shared sessionlog library into the Pythonista companion app.
+Sync the shared sessionlog library into the Pythonista apps.
 
-The canonical code lives in src/sessionlog/ in this repo; the companion
-app (ShfonicDashCompanion, in the Pythonista iCloud folder) carries a
-vendored copy because Pythonista has no pip and its only sync channel is
-iCloud. This script owns that copy:
+The canonical code lives in src/sessionlog/ in this repo; the Pythonista
+apps carry vendored copies because Pythonista has no pip and its only sync
+channel is iCloud. This script owns those copies:
 
     python3 sync_shared.py            # copy package + shared tests over
     python3 sync_shared.py --check    # report drift, copy nothing (exit 1)
@@ -17,8 +16,16 @@ What is synced:
   the shared test_sessionlog_drift.py fails the companion's CI if the
   vendored copy is ever edited directly.
 
-Never edit the companion's sessionlog/ by hand — change it here, re-sync,
-and commit both repos.
+**The capture app is a third vendor.** ShfonicDashCapture deliberately does
+NOT take the whole package — it vendors `sessionlog/debrief.py` alone (as a
+flat `debrief.py`, since it has to ask the Dash's questions with the Dash's
+ids) plus `docs/session-log-format.md` as the spec its tests read. It has its
+own drift test, but that only runs when someone runs *that* app's suite, so
+a change made here can sit unnoticed. CAPTURE_FILES puts both under --check
+so the drift surfaces from this repo instead.
+
+Neither vendored copy is ever edited by hand — change it here, re-sync, and
+commit each repo.
 """
 
 import argparse
@@ -32,11 +39,25 @@ HERE          = os.path.dirname(os.path.abspath(__file__))
 CANONICAL_PKG = os.path.join(HERE, 'src', 'sessionlog')
 CANONICAL_TESTS = os.path.join(HERE, 'tests')
 
+_PYTHONISTA = ('~/Library/Mobile Documents/iCloud~com~omz-software~Pythonista3/'
+               'Documents/')
+
 COMPANION = os.environ.get(
     'SHFONIC_COMPANION_DIR',
-    os.path.expanduser(
-        '~/Library/Mobile Documents/iCloud~com~omz-software~Pythonista3/'
-        'Documents/ShfonicDashCompanion'))
+    os.path.expanduser(_PYTHONISTA + 'ShfonicDashCompanion'))
+
+CAPTURE = os.environ.get(
+    'SHFONIC_CAPTURE_DIR',
+    os.path.expanduser(_PYTHONISTA + 'ShfonicDashCapture'))
+
+# (canonical path relative to this repo, path relative to the capture app).
+# Only these two — the capture app takes one module, not the package, and
+# reads the format spec in its tests. See the module docstring.
+CAPTURE_FILES = (
+    (os.path.join('src', 'sessionlog', 'debrief.py'), 'debrief.py'),
+    (os.path.join('docs', 'session-log-format.md'),
+     os.path.join('tests', 'session-log-format.md')),
+)
 
 # Tests that exercise sessionlog and therefore travel with it. test_api.py
 # (and any future companion-only tests) stay untouched.
@@ -103,6 +124,25 @@ def _diff():
             problems.append((f'tests/{name}', 'missing'))
         elif _sha256(dst) != _sha256(src):
             problems.append((f'tests/{name}', 'differs'))
+    problems.extend(_capture_diff())
+    return problems
+
+
+def _capture_diff():
+    """Drift in the capture app's two vendored files.
+
+    Absent when that app isn't checked out on this machine — its own suite
+    skips the same way — so a missing folder is silence, not a failure.
+    """
+    if not os.path.isdir(CAPTURE):
+        return []
+    problems = []
+    for canonical, rel in CAPTURE_FILES:
+        dst = os.path.join(CAPTURE, rel)
+        if not os.path.exists(dst):
+            problems.append((f'capture:{rel}', 'missing'))
+        elif _sha256(dst) != _sha256(os.path.join(HERE, canonical)):
+            problems.append((f'capture:{rel}', 'differs'))
     return problems
 
 
@@ -133,6 +173,21 @@ def sync():
                         os.path.join(COMPANION, 'tests', name))
         print(f'  tests/{name}')
 
+    _sync_capture()
+
+
+def _sync_capture():
+    """The capture app's two files. Skipped when it isn't on this machine."""
+    if not os.path.isdir(CAPTURE):
+        print(f'  (capture app not found at {CAPTURE} — skipped)')
+        return
+    print(f'syncing into {CAPTURE}')
+    for canonical, rel in CAPTURE_FILES:
+        dst = os.path.join(CAPTURE, rel)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copyfile(os.path.join(HERE, canonical), dst)
+        print(f'  {rel}')
+
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[1])
@@ -156,7 +211,7 @@ def main():
 
     print(f'syncing into {COMPANION}')
     sync()
-    print('done — run the companion test suite to confirm '
+    print('done — run each app\'s test suite to confirm '
           '(cd to the app folder; python3 -m pytest)')
 
 

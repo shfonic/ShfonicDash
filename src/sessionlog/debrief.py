@@ -13,6 +13,15 @@ actually happened in the session (a corner that kept catching them out, a
 new PB, invalid laps, …) — so the questionnaire is adaptive rather than a
 survey.
 
+**The feeling answer re-plans the rest** (``revise_after_feeling``). The data
+ladder is chosen before the driver has said anything, so it can talk straight
+past them: a session that set a personal best asks "what made the difference?"
+even to a driver who has just tapped FRUSTRATED because they kept locking up.
+A real engineer would follow the driver, so a negative feeling replaces the
+data-derived reaction with ``frustration`` — what was frustrating. Nothing is
+lost by doing so: "frustrated despite a PB" is still on the record, because the
+feeling and the lap times are both in the file.
+
 Answers are stored in the session CSV as `D` rows (`D,<question_id>,
 <answer_id>`, appended after the Z rows once the session has closed) and
 exposed by the parser as session["debrief"] = {question_id: answer_id}.
@@ -50,6 +59,22 @@ QUESTIONS = {
             ("race_prep", "Prepare for a race"),
             ("setup", "Test setup"),
             ("fun", "Just having fun"),
+        ],
+    },
+    # Asked in place of the data-derived reaction when the driver says they
+    # are frustrated — see revise_after_feeling(). The options are the things
+    # drivers actually name, not diagnoses: what it *felt* like is the point,
+    # and the telemetry already carries what happened.
+    "frustration": {
+        "id": "frustration",
+        "text": "What was frustrating?",
+        "options": [
+            ("lockups", "Locking up"),
+            ("inconsistent", "No consistency"),
+            ("no_pace", "Couldn't find pace"),
+            ("mistakes", "Kept making mistakes"),
+            ("car", "Car didn't feel right"),
+            ("track_limits", "Track limits"),
         ],
     },
     "pb_change": {
@@ -200,6 +225,7 @@ _MIN_REWINDS      = 2      # rewinds before asking why
 # Share-text phrasing per question (see debrief_lines)
 _LINE_TEMPLATES = {
     "feeling":       "Driver felt {answer} after the session.",
+    "frustration":   "What frustrated the driver: {answer}.",
     "goal":          "Driver's stated goal: {answer}.",
     "goal_race":     "Driver's race goal: {answer}.",
     "pb_change":     "Driver credits the new personal best to: {answer}.",
@@ -218,10 +244,20 @@ _LINE_TEMPLATES = {
 # Canonical asked-order for share text / Q&A rendering — feeling, then the
 # goal, then the reaction questions grouped by session type.
 _QUESTION_ORDER = (
-    "feeling", "goal", "goal_race", "pb_change", "corner_trouble",
-    "invalid_cause", "rewind_cause", "theo_gap", "quali_cost",
-    "race_start", "contact_fault", "penalty_cause", "positions_lost",
+    "feeling", "frustration", "goal", "goal_race", "pb_change",
+    "corner_trouble", "invalid_cause", "rewind_cause", "theo_gap",
+    "quali_cost", "race_start", "contact_fault", "penalty_cause",
+    "positions_lost",
 )
+
+# Feelings that make the driver's own read the more useful follow-up than
+# whatever the data ladder would have asked. "Tired" is deliberately not
+# here: it describes the driver, not the session, and has no cause to name.
+_NEGATIVE_FEELINGS = ("frustrated",)
+
+# The questions planned before any answer is known. Anything else in a
+# planned set is the data-derived reaction, which the feeling can displace.
+_PRE_PLANNED_IDS = ("feeling", "goal", "goal_race")
 
 
 def select_questions(facts, prior_best=None, focus_id=None, location=None):
@@ -239,6 +275,10 @@ def select_questions(facts, prior_best=None, focus_id=None, location=None):
     (caller-derived, e.g. from pace.track_limit_counts), or None. When
     given with invalid laps, a lap session's reaction becomes the
     corner-specific ``corner_trouble`` question, its text naming that corner.
+
+    The result is the *plan*: the reaction is picked from data alone, before
+    the driver has said anything. Pass the feeling answer through
+    ``revise_after_feeling`` to let it replace that reaction.
 
     Always feeling; then the driver's goal (race sessions get the
     race-specific ``goal_race``) ONLY when no focus was set; then at most one
@@ -260,6 +300,29 @@ def select_questions(facts, prior_best=None, focus_id=None, location=None):
         else _lap_reaction(stype, facts, prior_best, location)
     if reaction:
         out.append(reaction)
+    return out
+
+
+def revise_after_feeling(questions, feeling):
+    """The question list to continue with, once the driver has said how they
+    feel. Call it with the planned list and the ``feeling`` answer.
+
+    A negative feeling replaces the data-derived reaction with ``frustration``
+    so the driver can say what was actually wrong. Without this the ladder
+    answers a question nobody asked: a personal-best session asks "what made
+    the difference?" to a driver who has just tapped FRUSTRATED, which reads
+    as not listening — and the useful detail (kept locking up, never felt
+    consistent) has nowhere to go.
+
+    Any other feeling returns the plan unchanged, so the common path is
+    untouched. Idempotent, and never grows the set beyond the 2–3 taps the
+    debrief promises.
+    """
+    planned = list(questions or [])
+    if (feeling or "").strip().lower() not in _NEGATIVE_FEELINGS:
+        return planned
+    out = [q for q in planned if q.get("id") in _PRE_PLANNED_IDS]
+    out.append(QUESTIONS["frustration"])
     return out
 
 

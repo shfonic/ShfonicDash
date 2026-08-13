@@ -53,6 +53,17 @@ def test_the_script_does_not_reference_configs_that_no_longer_exist():
     assert not stale, f"screenshot entries for missing configs: {stale}"
 
 
+@pytest.mark.skipif(not os.path.isdir(_SHOTS),
+                    reason='this checkout carries no screenshots/ directory')
+def test_the_alpha_exemption_stays_honest():
+    """An exemption for a file that has since been deleted — or is now
+    rendered by the script at 800x480 like everything else — hides the next
+    real one."""
+    for name in _ALPHA_EXEMPT:
+        path = os.path.join(_SHOTS, name)
+        assert os.path.isfile(path), f'exempt screenshot no longer exists: {name}'
+
+
 def test_the_exempt_list_stays_honest():
     """An exemption for a config that has since gained an entry — or been
     deleted — is dead weight that hides the next real gap."""
@@ -73,6 +84,40 @@ def _rendered_pairs() -> list:
         return re.findall(
             r"(?:race|practice)\(\s*'([A-Za-z0-9_]+)'\s*,\s*"
             r"'[A-Za-z0-9_]+'\s*,\s*'([A-Za-z0-9_]+\.json)'", f.read())
+
+
+# Not rendered by the script: a hand-taken window grab (846x646, with the
+# OS drop shadow), where the transparency is real rather than an artefact.
+_ALPHA_EXEMPT = {'text_dashboard_screengrab.png'}
+
+
+def _committed_pngs() -> list:
+    if not os.path.isdir(_SHOTS):
+        return []
+    return sorted(f for f in os.listdir(_SHOTS)
+                  if f.endswith('.png') and f not in _ALPHA_EXEMPT)
+
+
+@pytest.mark.skipif(not os.path.isdir(_SHOTS),
+                    reason='this checkout carries no screenshots/ directory')
+@pytest.mark.parametrize('name', _committed_pngs())
+def test_screenshots_are_opaque(name):
+    """No committed screenshot may carry an alpha channel.
+
+    `gfxdraw` writes partial alpha along its anti-aliased edges, and whether
+    the display surface has an alpha channel to receive it depends on the SDL
+    driver — so running the screenshot script with a different `SDL_VIDEODRIVER`
+    silently produced PNGs whose every anti-aliased outline was part
+    transparent. The rev arc's segments then showed the viewer's background
+    through their edges and read as white boxes drawn around each segment.
+    The RGB was right the whole time, which is why it survived review.
+    """
+    import pygame
+
+    surf = pygame.image.load(os.path.join(_SHOTS, name))
+    assert surf.get_masks()[3] == 0, (
+        f'{name} has an alpha channel; anti-aliased edges will show the '
+        'page through them. Re-run take_screenshots.py')
 
 
 @pytest.mark.skipif(not os.path.isdir(_SHOTS),

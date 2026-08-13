@@ -68,6 +68,7 @@ Files use a **typed-row CSV** format. The first column of every row is a row typ
 | `Z` | Session summary statistic — key/value pair, written once after `R` rows at session close. |
 | `D` | Driver debrief answer — `D,<question_id>,<answer_id>`. Appended after the `Z` rows once the session has closed (the post-session questionnaire runs after the summary screen), so a file may gain `D` rows after first being read. v0.6.0+ |
 | `P` | Racing-line offset profile for one completed lap — `P,<lap_num>,<o0>,<o1>,…`. Written interleaved with `L` rows (after the lap's `L` row) for any F1 session at a track with a recorded racing line (all session types since v0.61.0; F1 hotlap/qualifying only in v0.26.0–v0.60.x). v0.26.0+ |
+| `W` | Raw driven path for one completed lap — `W,<lap_num>,<x0>,<z0>,<x1>,<z1>,…` in world decimetres, one `(x, z)` point per station (200 stations). Written interleaved with `L` rows (after the lap's `L` row) for any F1 session — **independent of whether a track map is recorded**, unlike the `P` row. The raw path is in the game's own world coordinates, so it draws on its own with no track map and lines up automatically when a map is recorded later; it also never distorts if the racing line is re-recorded. v0.74.0+ |
 | `F` | Driver-selected session focus — `F,<focus_id>`. Written once, near the top of the file, when the driver taps a focus chip on the pre-session card. The chip set is session-type-specific: lap sessions offer `faster`, `consistency`, `clean`, `just_drive`; races offer `clean_race`, `positions`, `race_pace`, `manage` (v0.62.0+). The summary reports how the session tracked against it. Absent when no focus was chosen. v0.35.0+ |
 | `O` | Tracked objective — `O,<type>,<target>,<baseline>`. Written once, near the top of the file, when the pre-session NEXT GOAL card is shown (auto-committed — unlike the `F` focus chip these need no tap). One row per data-backed objective. The summary/history browser evaluate each against the session and report met / missed / still-open. Absent when there was no history to derive objectives from. v0.55.0+ |
 
@@ -85,6 +86,8 @@ The dashboard asks 2–3 multiple-choice questions after a session closes (skipp
 - **Qualifying** — `pb_change` (new PB), else `theo_gap`, else `quali_cost` (mistakes but no clean lap put together).
 - **Hotlap/TT** — `pb_change`, else `theo_gap`, else `rewind_cause`, else `corner_trouble`/`invalid_cause`.
 - **Practice** — `pb_change`, else `corner_trouble` (v0.57.0+ — a corner dominated the track-limit warnings; its display text names that corner, but the stored answer is the cause only), else `invalid_cause`, else `rewind_cause`, else `theo_gap`.
+
+**The feeling answer re-plans the rest (v0.109.0+).** The ladder above is chosen from data before the driver has said anything, so it can talk past them — a personal-best session asks `pb_change` even of a driver who has just tapped FRUSTRATED. `revise_after_feeling()` therefore replaces the data-derived reaction with `frustration` (`lockups`/`inconsistent`/`no_pace`/`mistakes`/`car`/`track_limits`) when the feeling is negative, keeping the question count the same. Any other feeling leaves the plan unchanged. A UI that asks the questions must re-plan after the feeling answer rather than treating `select_questions()` as final.
 
 Parsers expose them as `session["debrief"] = {question_id: answer_id}`; repeated ids keep the last value. Consumers must tolerate unknown ids (newer apps may add questions).
 
@@ -213,7 +216,7 @@ One set of `R` rows is written once when the session file closes (session type c
 | `race_num` | integer \| empty | Car race number (e.g. `44`, `1`). Empty if not available |
 | `name` | string | Driver name as broadcast by the game |
 | `best_lap` | float \| empty | Best lap time this session in seconds. Empty if no clean lap completed |
-| `race_time` | float \| empty | Classified total race time in seconds, including time penalties (from the F1 Final Classification packet). Only written in `race` sessions for cars that finished; empty for DNF/DSQ/retired cars, non-race sessions, and races left before the classification packet arrives. **The game sends this packet at the official results screen, after the podium/champagne sequence** — quitting to the menu during the celebrations is too early and leaves `race_time` (and the final lap's `L` row) unwritten (confirmed 2026-07-05). From v0.1.134 the dashboard shows a banner at race end: amber "wait for classification" until the packet arrives, green "results saved" once it has |
+| `race_time` | float \| empty | Classified total race time in seconds, including time penalties (from the F1 Final Classification packet). Only written in `race` sessions for cars that finished; empty for DNF/DSQ/retired cars, non-race sessions, and races left before the classification packet arrives. **The game sends this packet at the official results screen, after the podium/champagne sequence** — quitting to the menu during the celebrations is too early and leaves `race_time` (and the final lap's `L` row) unwritten (confirmed 2026-07-05). From v0.110.0 the dashboard holds a full "waiting for the final classification" screen at race end (v0.1.134–0.109.x: an amber banner) and closes the session the moment the packet lands, going straight to the summary; a green "results saved" banner remains for when session summaries are switched off |
 
 ### Delta semantics
 
@@ -467,6 +470,35 @@ unit right-hand normal at station `i`; `sessionlog.lines` does exactly this and
 derives the corner-adherence coaching, the `on_the_line` achievement and the
 player-vs-racing mini-map from these rows — the Pi and companion agree because
 both read the same profile.
+
+## Raw driven path (`W` rows, v0.74.0+)
+
+Alongside each `P` row (and, crucially, **even when no track map exists**), the
+dashboard writes the player's **actual driven path** in world coordinates — one
+`W` row per completed lap:
+
+```
+W,<lap_num>,<x0>,<z0>,<x1>,<z1>,…,<xN-1>,<zN-1>
+```
+
+Each coordinate is **world decimetres** (metres × 10, integer). The path is
+resampled onto `N` = 200 evenly-spaced lap-distance stations, pit-lane frames
+excluded (the pit lane is not the driven line). Where a `P` row stores the
+player's *offset from the racing line* — meaningless without that line, and
+distorted if the line is ever re-recorded — a `W` row stores the path itself, in
+the game's own map space. Therefore it:
+
+* **works with no track map at all** — the viewer draws the driven line on its
+  own and auto-fits to it; and
+* **survives a racing-line re-record** — the stored coordinates never change, so
+  an old session still draws its true line, and a track map recorded later lines
+  up automatically (same coordinate space).
+
+A `W` row is written immediately after the `L` row of the lap it belongs to, for
+any F1 session (world position required — no other game populates it yet).
+Consumers should **prefer the `W` path over reconstructing from `P` offsets**
+when both are present; `sessionlog.lines.session_line_export` exposes the path as
+`laps[i].path` (world metres) and the session line viewer draws it directly.
 
 ## Session Summary (`Z` rows)
 

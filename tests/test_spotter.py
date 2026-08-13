@@ -92,6 +92,24 @@ def test_car_corners_quarter_turn_swaps_extents():
     assert max(aheads) - min(aheads) == pytest.approx(CAR_WIDTH_M)
 
 
+def test_car_corners_nose_swings_the_way_the_car_is_steering():
+    """A car yawing toward world +X leans toward the player's left.
+
+    The extent tests above are blind to the sign of the rotation, and it was
+    wrong: the radar drew a car turning left as leaning right. Yaw increases
+    toward +X and `to_local`'s "right" is −X, so a positive rel_yaw must put
+    the nose corners at negative right.
+    """
+    corners = car_corners(0.0, 0.0, math.pi / 2)
+    nose = corners[:2]     # the cl = +half_l pair
+    tail = corners[2:]
+    assert all(c[0] < 0 for c in nose)
+    assert all(c[0] > 0 for c in tail)
+    # …and a right-hand turn mirrors it.
+    mirrored = car_corners(0.0, 0.0, -math.pi / 2)
+    assert all(c[0] > 0 for c in mirrored[:2])
+
+
 def test_car_corners_centroid_is_the_car_position():
     corners = car_corners(-4.0, 7.5, 1.234)
     cx = sum(c[0] for c in corners) / 4.0

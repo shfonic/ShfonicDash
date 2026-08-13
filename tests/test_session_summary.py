@@ -279,6 +279,24 @@ class TestDriveAwayDetector:
         d = DriveAwayDetector(speed_kmh=30, frames=3)
         assert not any(d.update(15) for _ in range(20))
 
+    def test_a_paused_game_is_never_driving_away(self):
+        """Ending a hotlap from the in-game menu freezes the last packet, so
+        the speed field keeps reporting whatever the car was doing. That
+        dismissed the summary — and cancelled the queued debrief — about half
+        a second after the session closed, leaving the paused dashboard up."""
+        d = DriveAwayDetector(speed_kmh=30, frames=3)
+        assert not any(d.update(210, True) for _ in range(50))
+
+    def test_resuming_still_dismisses(self):
+        """The pause gate must not strand the summary: once the driver is
+        actually moving again it dismisses as before."""
+        d = DriveAwayDetector(speed_kmh=30, frames=3)
+        for _ in range(10):
+            d.update(210, True)
+        assert d.update(80) is False     # counting starts from the resume
+        assert d.update(80) is False
+        assert d.update(80) is True
+
 
 class TestRender:
 

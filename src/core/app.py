@@ -140,6 +140,7 @@ class App:
         prev_session_file = (self._session_logger.active_file
                              if self._session_logger else None)
         prev_paused = False
+        prev_results_state = None
 
         while running:
             for event in pygame.event.get():
@@ -204,6 +205,26 @@ class App:
                             self._debrief_after = prev_session_file
                 prev_session_file = new_file
 
+            # Race classified: the result is final, so the race is genuinely
+            # over even though the game still reports the session. Seal the
+            # log and go straight to the summary — this is the moment the
+            # driver wants the read, and it is what the holding screen has
+            # been waiting on. Tapping it chains into the debrief exactly as a
+            # rotated-away session does, on the same closed file.
+            results_state = manager.results_state
+            if (results_state == "saved" and prev_results_state != "saved"
+                    and self._session_logger is not None
+                    and self._session_logger.active_file):
+                finished_file = self._session_logger.finish()
+                # The logger has no active file now; without this the rotation
+                # branch above would see None != prev and replay the summary.
+                prev_session_file = None
+                if finished_file:
+                    self._show_summary_for(finished_file, caption="RACE RESULT")
+                    if self._debrief_enabled and self._summary_view is not None:
+                        self._debrief_after = finished_file
+            prev_results_state = results_state
+
             # Pre-session goals card (see _pre_session_due): latched, not
             # edge-triggered, because the combo metadata arrives after pause.
             if self._pre_session_due(
@@ -224,7 +245,12 @@ class App:
             # flushed per row; Z-row stats fall back to computed values).
             # Resuming and driving auto-dismisses; the next pause shows a
             # fresh summary including the new laps.
+            # A race awaiting its classification is excluded: the game's own
+            # results screen often reads as paused, and a summary built before
+            # the final packet would both cover the holding screen and report
+            # a race whose result isn't in yet.
             elif (data.game_paused and not prev_paused
+                    and results_state != "pending"
                     and self._summary_view is None
                     and self._session_logger is not None
                     and self._session_logger.active_file
@@ -260,7 +286,7 @@ class App:
             # A pending or active debrief is abandoned (answers given so far
             # are kept) — never hold questions over a moving car.
             if (self._summary_view is not None and self._drive_detector is not None
-                    and self._drive_detector.update(data.speed)):
+                    and self._drive_detector.update(data.speed, data.game_paused)):
                 self._debrief_after = None
                 if hasattr(self._summary_view, "finish"):
                     self._summary_view.finish()

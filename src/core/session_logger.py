@@ -160,6 +160,7 @@ class SessionLogger:
         self._opened_at: datetime | None = None
         self._focus_written = False   # F row written once per session
         self._objectives_written = False   # O rows written once per session
+        self._sealed = False          # race classified — see finish()
 
     @property
     def active_file(self) -> str | None:
@@ -201,6 +202,18 @@ class SessionLogger:
         self._file.flush()
 
     def update(self, data: TelemetryData) -> None:
+        # A sealed race is over and already written (see finish()), but the
+        # game keeps reporting the same session for as long as its results
+        # screen is up. Ignore those frames — close() deliberately forgets the
+        # session type so a file always reopens, which here would mean an
+        # empty second copy of the race. The seal lifts the moment the game
+        # clears the finish status, which it does on any new session and on a
+        # restart of this one.
+        if self._sealed:
+            if data.finish_status:
+                return
+            self._sealed = False
+
         # Rotate file when the session type (or its variant, e.g. sprint
         # qualifying vs qualifying) changes, OR when the track changes within
         # the same session type — switching circuits in Time Trial keeps
@@ -355,6 +368,19 @@ class SessionLogger:
             elif self._prev_safety_car == "vsc":
                 self._write_event(data.lap_number, data.lap_time, "vsc_clear")
             self._prev_safety_car = sc
+
+    def finish(self) -> str | None:
+        """Close the session for good: the race result is final.
+
+        The final classification packet is the true end of a race — the game
+        goes on reporting `session_type == "race"` while its results screen is
+        up, so without this the file would stay open until the driver happened
+        to leave, and the debrief (which appends D rows through its own handle)
+        would have nothing closed to append to. Returns the closed path, like
+        `close()`; the session is then sealed against reopening (see update).
+        """
+        self._sealed = True
+        return self.close()
 
     def close(self) -> str | None:
         """Close the open session file. Returns its path (the trigger for

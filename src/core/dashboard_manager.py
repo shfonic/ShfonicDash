@@ -52,16 +52,46 @@ _SESSION_SUFFIXES = {"race", "practice", "qualifying", "hotlap", "default"}
 
 
 def _results_state(data: TelemetryData) -> str | None:
-    """Race-end banner state.
+    """Race-end state: None | "pending" | "saved".
 
     Once the player's race result is decided (finished, DNF, ...), the final
     classification packet — sent only at the official results screen — is the
     last thing worth waiting for: it carries race times and the classified
-    order. Warn until it lands, confirm once it has.
+    order. `pending` holds the screen until it lands; `saved` means the race
+    is complete.
     """
     if data.session_type != "race" or not data.finish_status:
         return None
     return "saved" if data.classification_received else "pending"
+
+
+# Headline for the holding screen, by finish status. The race is over either
+# way — what differs is whether there is a result to be proud of, so the
+# wording never says "finished" over a DNF.
+_FINISH_HEADLINES = {
+    "finished":       "RACE FINISHED",
+    "dnf":            "DID NOT FINISH",
+    "dsq":            "DISQUALIFIED",
+    "not_classified": "NOT CLASSIFIED",
+    "retired":        "RETIRED",
+}
+
+
+def _draw_wait_dots(surface: pygame.Surface, cx: int, cy: int,
+                    accent: tuple, dim: tuple = None) -> None:
+    """Three dots pulsing a third of a cycle apart — the app's "we are waiting
+    on something outside us" idiom, shared by the telemetry-wait and the
+    race-classification hold so the two read as the same kind of screen."""
+    from dashboard.widgets.design_system import TEXT4
+
+    base = dim or TEXT4
+    ticks = pygame.time.get_ticks()
+    for i in range(3):
+        phase  = ((ticks / 1800) - i / 3) % 1.0
+        bright = max(0.12, (math.cos(phase * 2 * math.pi) + 1) / 2)
+        colour = tuple(int(base[c] + (accent[c] - base[c]) * bright)
+                       for c in range(3))
+        pygame.draw.circle(surface, colour, (cx + (i - 1) * 26, cy), 5)
 
 
 def _configs_for_class(car_class: str) -> list[str]:
@@ -129,9 +159,11 @@ class DashboardManager:
         self._paused: bool = False
         self._pause_surface: pygame.Surface | None = None
 
-        # Race-end results banner: None | "pending" | "saved"
+        # Race-end results state: None | "pending" | "saved"
         self._results_state: str | None = None
+        self._finish_status: str = ""
         self._results_font = None
+        self._results_fonts = None
 
         # Last config load failure — shown as an on-screen banner until a
         # config loads successfully (a log line is invisible on the Pi).
@@ -152,6 +184,7 @@ class DashboardManager:
             self._game_id = data.game
         self._paused = data.game_paused
         self._results_state = _results_state(data)
+        self._finish_status = data.finish_status
         self._session.update(data)
         # A forced config pins the dashboard for the whole run — without this
         # the first frame's car_class/session_type resolves a config and
@@ -162,7 +195,23 @@ class DashboardManager:
         if self._current_dashboard:
             self._current_dashboard.update(data)
 
+    @property
+    def results_state(self) -> str | None:
+        """Race-end state — None | "pending" | "saved". App watches this to
+        hand over to the session summary the moment the result is final."""
+        return self._results_state
+
     def render(self, surface: pygame.Surface) -> None:
+        # Waiting for the classification is a *hold*, not a caveat on a live
+        # dashboard: the car is parked, every gauge reads zero and the one
+        # thing that matters is not leaving before the result lands. A banner
+        # over a dead dashboard was easy to drive past, so the whole screen
+        # says what is happening — and the pause overlay is skipped, since
+        # "paused" is not news while the results screen is up.
+        if self._results_state == "pending":
+            self._render_results_wait(surface)
+            return
+
         if self._current_dashboard:
             self._current_dashboard.render(surface)
         else:
@@ -174,18 +223,62 @@ class DashboardManager:
         if self._paused:
             self._render_pause_overlay(surface)
 
+    def _render_results_wait(self, surface: pygame.Surface) -> None:
+        """Full-screen hold between crossing the line and the classification.
+
+        Kept in the manager rather than App's modal slot because it is not a
+        modal — there is nothing to dismiss and nothing to answer. It ends by
+        itself when the packet arrives, and App turns that into the summary.
+        """
+        from dashboard.widgets.design_system import AMBER, BG, TEXT, TEXT3, TEXT4
+        from dashboard.widgets.fonts import load_ui
+
+        if self._results_fonts is None:
+            self._results_fonts = {
+                'hdr':   load_ui(13),
+                'title': load_ui(30),
+                'label': load_ui(16),
+                'hint':  load_ui(12),
+            }
+        fonts = self._results_fonts
+
+        surface.fill(BG)
+        w, h = surface.get_size()
+        cx, cy = w // 2, h // 2
+
+        hdr = fonts['hdr'].render("SHFONIC DASH", True, TEXT4)
+        surface.blit(hdr, hdr.get_rect(center=(cx, 28)))
+
+        headline = _FINISH_HEADLINES.get(self._finish_status, "RACE OVER")
+        title = fonts['title'].render(headline, True, AMBER)
+        surface.blit(title, title.get_rect(center=(cx, cy - 55)))
+
+        dim = tuple(max(0, int(c * 0.30)) for c in AMBER)
+        pygame.draw.line(surface, dim, (cx - 120, cy - 22), (cx + 120, cy - 22), 1)
+
+        dot_y = cy + 8
+        _draw_wait_dots(surface, cx, dot_y, AMBER)
+
+        lbl = fonts['label'].render("Waiting for the final classification",
+                                    True, TEXT)
+        surface.blit(lbl, lbl.get_rect(center=(cx, dot_y + 52)))
+
+        for i, line in enumerate((
+                "Stay on the game's results screen until it arrives.",
+                "Your summary opens here as soon as it does.")):
+            hint = fonts['hint'].render(line, True, TEXT3 if i == 0 else TEXT4)
+            surface.blit(hint, hint.get_rect(center=(cx, dot_y + 86 + i * 22)))
+
     def _render_results_banner(self, surface: pygame.Surface) -> None:
         from dashboard.widgets.fonts import load_ui
 
         if self._results_font is None:
             self._results_font = load_ui(14)
 
-        if self._results_state == "saved":
-            bg, fg = (14, 82, 45), (190, 255, 215)
-            text = "RESULTS SAVED — SAFE TO EXIT"
-        else:
-            bg, fg = (176, 122, 6), (24, 17, 0)
-            text = "RACE FINISHED — WAIT FOR CLASSIFICATION BEFORE EXITING"
+        # Only the "saved" confirmation reaches here — the wait is a full
+        # screen of its own (see render).
+        bg, fg = (14, 82, 45), (190, 255, 215)
+        text = "RESULTS SAVED — SAFE TO EXIT"
 
         w = surface.get_width()
         h = self._results_font.get_height() + 12
@@ -281,16 +374,8 @@ class DashboardManager:
             dim = tuple(max(0, int(c * 0.30)) for c in accent)
             pygame.draw.line(surface, dim, (cx - 120, cy - 22), (cx + 120, cy - 22), 1)
 
-        # Animated dots — each pulses at 1/3 cycle offset
-        ticks  = pygame.time.get_ticks()
-        dot_y  = cy + (8 if self._game_label else 0)
-        for i in range(3):
-            phase  = ((ticks / 1800) - i / 3) % 1.0
-            bright = max(0.12, (math.cos(phase * 2 * math.pi) + 1) / 2)
-            r = int(TEXT4[0] + (accent[0] - TEXT4[0]) * bright)
-            g = int(TEXT4[1] + (accent[1] - TEXT4[1]) * bright)
-            b = int(TEXT4[2] + (accent[2] - TEXT4[2]) * bright)
-            pygame.draw.circle(surface, (r, g, b), (cx + (i - 1) * 26, dot_y), 5)
+        dot_y = cy + (8 if self._game_label else 0)
+        _draw_wait_dots(surface, cx, dot_y, accent)
 
         # Status label
         offset = 52 if self._game_label else 44

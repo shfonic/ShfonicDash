@@ -11,6 +11,39 @@ history remains in git.
 
 ---
 
+## [0.110.0] — The end of a session, properly ended (2026-08-13)
+
+A themed milestone condensing **v0.109 → 0.110** — the minutes either side of
+the chequered flag, which had been the roughest part of a session to sit
+through.
+
+- **A finished race now holds the screen while it waits for the official
+  classification.** That wait used to be a thin amber bar along the top of a
+  dead dashboard — every gauge reading zero, and the one thing that mattered
+  (don't leave yet, the result isn't in) easy to drive straight past. It is now
+  the whole screen, using the same pulsing dots the app already shows when it is
+  waiting on the game.
+- **The classification opens your session summary.** It is the true end of a
+  race and the moment you want the read, so the log is closed there rather than
+  whenever you happen to leave — which also means the race time and the final
+  lap are always in the summary, and that tapping it goes straight into the
+  debrief.
+- **Fixed: ending a session from the in-game menu flashed the summary away and
+  took the debrief with it.** F1 freezes the last packet while its menu is open,
+  so a hotlap ended at 200 km/h kept reporting 200 km/h — the app decided you
+  had driven off and put the questions away about half a second after they
+  appeared. A paused game now counts as stopped whatever the speed says.
+- **The debrief follows the driver, not just the data.** The reaction question
+  was chosen from the session's numbers before you had said anything, so a
+  session that set a personal best asked "what made the difference?" of a driver
+  who had just tapped FRUSTRATED. Say you're frustrated and it now asks what
+  was frustrating instead — locking up, no consistency, couldn't find pace,
+  track limits. Nothing is lost: the feeling and the lap times both stay on the
+  record.
+- **Fixed: cars on the spotter radar steered the wrong way.** They sat in the
+  right place, but a car turning left leaned right — the other half of the
+  mirrored-radar fix from the last release.
+
 ## [0.108.4] — The same design language on every screen (2026-08-09)
 
 A themed milestone condensing **v0.106 → 0.108.4** — the redesign reaching the
