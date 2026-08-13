@@ -11,6 +11,20 @@ history remains in git.
 
 ---
 
+## [0.112.4] — Six flashbacks nobody took (2026-08-14)
+
+- **Fixed: races counting flashbacks that were never used.** A race logged six
+  of them, all on the opening lap after a restart, three within a third of a
+  second of each other. The game's lap clock jitters for a few seconds after a
+  restart, and the detector — which infers a flashback from the clock jumping
+  backwards, because no game tells you one was taken — was reading a 50 ms
+  wobble as a rewind. It now needs the clock to go back by at least a second
+  *and* the car not to have moved forwards while it did: a flashback puts you
+  back on track, so a clock that moves without the car can't be one.
+- Sector times survive it too — the same wobble used to throw away the lap's
+  splits.
+- Sessions already recorded keep their old counts; the fix applies from here.
+
 ## [0.112.0] — Things you can see without looking (2026-08-13)
 
 A themed milestone condensing **v0.111 → 0.112** — the dashboard telling you

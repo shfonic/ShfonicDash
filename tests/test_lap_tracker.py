@@ -282,3 +282,136 @@ def test_finish_status_reset_allows_next_race_flush():
                    finish_status="finished")
     laps = [e for e in events if isinstance(e, LapCompleted)]
     assert len(laps) == 1 and laps[0].num == 3 and laps[0].time == pytest.approx(88.0)
+
+
+# ── rewind diagnostics ───────────────────────────────────────────────────────
+
+class TestRewindLogging:
+    """Rewind detection is inference — no game broadcasts "the driver pressed
+    flashback" — so when it fires wrongly (a race was reported on 2026-08-13
+    logging six with none used) the only way to classify it is the state at the
+    instant it fired. These pin that the record is actually written.
+    """
+
+    def _lines(self, caplog):
+        return [r.getMessage() for r in caplog.records if "REWIND" in r.getMessage()]
+
+    def test_a_mid_lap_rewind_records_the_jump(self, caplog):
+        import logging
+        caplog.set_level(logging.INFO, logger="lap_tracker")
+        t = LapTracker()
+        t.update(TelemetryData(session_type="race", lap_number=3, lap_time=40.0,
+                       lap_distance=2000.0))
+        t.update(TelemetryData(session_type="race", lap_number=3, lap_time=25.0,
+                       lap_distance=1200.0))
+        line, = self._lines(caplog)
+        assert "mid-lap" in line
+        assert "40.000" in line and "25.000" in line     # where it jumped from/to
+        assert "session='race'" in line
+
+    def test_it_counts_frames_since_the_pits(self, caplog):
+        """The pit teleport is forgiven for exactly one frame after in_pits
+        clears. If an exit teleport ever lands later, it shows up as a rewind a
+        few frames after a pit exit — a pattern only this number reveals."""
+        import logging
+        caplog.set_level(logging.INFO, logger="lap_tracker")
+        t = LapTracker()
+        t.update(TelemetryData(session_type="race", lap_number=5, lap_time=10.0,
+                       in_pits=True))
+        for lt, dist in ((20.0, 800.0), (30.0, 1500.0)):
+            t.update(TelemetryData(session_type="race", lap_number=5, lap_time=lt,
+                           lap_distance=dist))
+        t.update(TelemetryData(session_type="race", lap_number=5, lap_time=12.0,
+                       lap_distance=600.0))
+        line, = self._lines(caplog)
+        assert "frames_since_pits=3" in line
+
+    def test_a_car_that_never_pitted_says_so(self, caplog):
+        import logging
+        caplog.set_level(logging.INFO, logger="lap_tracker")
+        t = LapTracker()
+        t.update(TelemetryData(session_type="hotlap", lap_number=2, lap_time=40.0,
+                       lap_distance=2000.0))
+        t.update(TelemetryData(session_type="hotlap", lap_number=2, lap_time=25.0,
+                       lap_distance=1200.0))
+        assert "frames_since_pits=never" in self._lines(caplog)[0]
+
+    def test_swallowed_teleports_are_not_recorded(self, caplog):
+        """Only actual Rewind events log — a pit teleport is not a rewind, and
+        a log full of non-events would be worse than no log."""
+        import logging
+        caplog.set_level(logging.INFO, logger="lap_tracker")
+        t = LapTracker()
+        t.update(TelemetryData(session_type="race", lap_number=5, lap_time=40.0,
+                       lap_distance=2000.0, in_pits=True))
+        t.update(TelemetryData(session_type="race", lap_number=5, lap_time=5.0,
+                       lap_distance=100.0, in_pits=True))
+        assert self._lines(caplog) == []
+
+
+# ── false flashbacks (Imola race, 2026-08-13) ────────────────────────────────
+
+class TestLapClockJitter:
+    """A race logged six flashbacks with none used.
+
+    From `session_20260813_1904_race.csv`: all six on lap 1, in the 38 s after
+    a restart, three of them within 300 ms of each other. Between two
+    consecutive firings the clock moved back 0.050 s while the car moved back
+    2.3 m — with lap_time tracking wall-clock 1:1 and distance climbing at
+    racing speed either side. The lap clock was jittering, not the driver
+    pressing flashback.
+    """
+
+    def _drive(self, tracker, frames, lap=1):
+        events = []
+        for lap_time, dist in frames:
+            events += tracker.update(TelemetryData(
+                session_type="race", lap_number=lap,
+                lap_time=lap_time, lap_distance=dist))
+        return events
+
+    def test_a_jittering_lap_clock_is_not_six_flashbacks(self):
+        frames, t, d = [], 4.0, 280.0
+        for i in range(40):
+            t, d = t + 0.10, d + 6.5
+            frames.append((t, d))
+            if i % 6 == 5:
+                frames.append((t - 0.12, d - 2.3))   # the observed dip
+        events = self._drive(LapTracker(), frames)
+        assert [e for e in events if isinstance(e, Rewind)] == []
+
+    def test_a_real_flashback_still_registers(self):
+        """Back 8 s and 400 m — the thing the detector exists to catch."""
+        t = LapTracker()
+        events = self._drive(t, [(45.0, 2400.0), (37.0, 2000.0)], lap=2)
+        assert len(events) == 1
+        assert isinstance(events[0], Rewind)
+
+    def test_the_clock_moving_back_while_the_car_moves_on_is_not_one(self):
+        """The physical test: a flashback puts the car back on track. If the
+        clock went back but the car went forward, the clock moved and the car
+        did not."""
+        t = LapTracker()
+        events = self._drive(t, [(45.0, 2400.0), (40.0, 2480.0)], lap=2)
+        assert events == []
+
+    def test_a_source_with_no_lap_distance_still_detects_rewinds(self):
+        """Forza and PC2 leave lap_distance at 0, so the physical test can
+        never fire for them — they must keep the time test alone."""
+        t = LapTracker()
+        events = self._drive(t, [(45.0, 0.0), (37.0, 0.0)], lap=2)
+        assert len(events) == 1 and isinstance(events[0], Rewind)
+
+    def test_jitter_no_longer_eats_the_lap_s_sector_times(self):
+        """A quieter half of the same bug: any 50 ms wobble used to clear the
+        pending sectors, so a jittery lap lost its splits as well as gaining a
+        phantom flashback."""
+        t = LapTracker()
+        _tick(t, lap_number=1, lap_time=30.0, lap_distance=1500.0,
+              sector1_time=28.0)
+        _tick(t, lap_number=1, lap_time=29.95, lap_distance=1502.0)  # jitter
+        _tick(t, lap_number=1, lap_time=60.0, lap_distance=3000.0,
+              sector1_time=28.0, sector2_time=59.0)
+        events = _tick(t, lap_number=2, lap_time=0.2, last_lap=90.0)
+        assert events[0].s1 == pytest.approx(28.0)
+        assert events[0].rewinds == 0
