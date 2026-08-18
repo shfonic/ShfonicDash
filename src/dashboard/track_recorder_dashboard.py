@@ -3,8 +3,11 @@
 A full-screen top-down plot that draws the line as you drive it, phase by phase,
 with big touch buttons for ACCEPT / RE-DRIVE / FINISH / ADD PIT LANE / SAVE. It
 stands in for the DashboardManager while recorder mode is armed, so it exposes
-the same ``update`` / ``render`` / ``handle_event`` / ``reset_touch`` surface the
-App drives.
+the whole surface the App's loop reads off the manager — ``update`` / ``render``
+/ ``handle_event`` / ``reset_touch`` / ``set_session`` plus the ``session`` and
+``results_state`` properties. The loop reads those unconditionally, so anything
+added to the manager must be answered here too (test_track_recorder_dashboard
+scans app.py and asserts exactly that).
 
 It renders the ``TrackRecorder``'s exposed state — it holds no capture logic of
 its own.
@@ -17,6 +20,7 @@ import os
 
 import pygame
 
+from core.session_history import SessionHistory
 from core.track_recorder import Phase, State, TrackMap, TrackRecorder, _slug
 
 
@@ -63,6 +67,7 @@ class TrackRecorderDashboard:
         self._tracks_dir = tracks_dir
         self.recorder = recorder or TrackRecorder(author=author)
         self._data = None
+        self._session = SessionHistory()   # empty: see the `session` property
         self._notes: list = []          # recent event strings, newest last
         self._note_ttl = 0              # frames the current note stays up
         self._saved_path = ""
@@ -82,6 +87,20 @@ class TrackRecorderDashboard:
         self._font_dbg = pygame.font.SysFont("monospace", 15)
 
     # ── App-facing surface (mirrors DashboardManager) ─────────────────────
+
+    @property
+    def session(self) -> SessionHistory:
+        """Stand-in for the manager's accumulated session state. Recording is
+        never a driven session, so nothing feeds it — it exists because App
+        reads ``manager.session`` unconditionally, and an empty history is the
+        truthful answer (no laps, no top speed)."""
+        return self._session
+
+    @property
+    def results_state(self):
+        """Stand-in for the manager's race-end state — always None. A recording
+        run has no classification to wait for."""
+        return None
 
     def update(self, data) -> None:
         self._data = data

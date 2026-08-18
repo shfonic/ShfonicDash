@@ -11,6 +11,20 @@ history remains in git.
 
 ---
 
+## [0.112.5] — Record mode crashed the moment it started (2026-08-18)
+
+- **Fixed: arming RECORD and picking a game quit the app instantly.** The
+  track-recorder screen stands in for the normal dashboard while you're
+  mapping a circuit, and the main loop had since started asking the dashboard
+  two questions the recorder couldn't answer — whether a race result has
+  landed, and whether the car has turned a wheel yet. Recording is neither of
+  those things, so it now answers plainly: no result to wait for, and an empty
+  session. Rather than keep that list in sync by hand — which is what slipped —
+  a test reads the main loop and checks the recorder answers everything it
+  asks.
+
+---
+
 ## [0.112.4] — Six flashbacks nobody took (2026-08-14)
 
 - **Fixed: races counting flashbacks that were never used.** A race logged six
