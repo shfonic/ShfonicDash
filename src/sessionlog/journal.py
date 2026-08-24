@@ -86,7 +86,8 @@ def journal_entry(session, prior_best=None, grade_info=None, history=None,
     """The notebook entry for a parsed session.
 
     Returns {"icon": str, "text": str}; text is "" when there is nothing
-    to write about (no timed laps).
+    to write about (no timed laps). A driver note (N row) is quoted at the
+    end of the text, after every generated line.
 
     prior_best — best clean lap at the combo BEFORE this session.
     grade_info — unused (kept for call-site compatibility; grades never
@@ -142,6 +143,14 @@ def journal_entry(session, prior_best=None, grade_info=None, history=None,
     if feeling:
         parts.append(feeling)
 
+    # The driver's own words go LAST, after everything the engine generated —
+    # a diary entry earns its ending from the person who drove it, and their
+    # account of why the session went the way it did is the one line no
+    # amount of telemetry could have written.
+    note = _driver_note_line(session)
+    if note:
+        parts.append(note)
+
     # The goal the driver committed to before the stint frames everything that
     # follows, so it goes above the story (and above a badge lead) — then the
     # scene-setter tops it, diary-style.
@@ -157,6 +166,19 @@ def journal_entry(session, prior_best=None, grade_info=None, history=None,
         parts.insert(0, when)
 
     return {"icon": icon, "text": " ".join(p for p in parts if p)}
+
+
+def _driver_note_line(session):
+    """The driver's free-text reflection (N row) as one journal sentence.
+
+    Collapsed to a single line — the entry is a paragraph of prose, so a
+    multi-line note reads as one quoted aside rather than breaking the page.
+    The full text, line breaks intact, is what the session detail shows.
+    """
+    note = " ".join((session.get("driver_notes") or "").split())
+    if not note:
+        return ""
+    return f'Driver note: "{note}"'
 
 
 # ── badges in the diary ─────────────────────────────────────────────────────

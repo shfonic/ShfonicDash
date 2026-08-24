@@ -374,3 +374,80 @@ class TestSchemaAndCorruption:
         (cache / '.sessions.db').write_bytes(b'this is not a sqlite file')
         added, _, total = session_db.sync()
         assert (added, total) == (1, 1)
+
+
+class TestExcluded:
+    """A session the driver has flagged (X,excluded,1) stays in the archive
+    and in the lists, but must never feed a figure derived across sessions."""
+
+    def _flagged(self, best, **kw):
+        return _session_csv(best, **kw) + 'X,excluded,1\n'
+
+    def test_excluded_session_is_still_indexed_and_listed(self, cache):
+        _write(cache, 'session_20260628_2114_qualifying.csv',
+               self._flagged(60.0))
+        session_db.sync()
+        rows = session_db.all_sessions()
+        assert len(rows) == 1
+        assert rows[0]['excluded'] == 1
+        # ...and it drops out of the derived view
+        assert session_db.included(rows) == []
+
+    def test_excluded_session_never_sets_the_record(self, cache):
+        _write(cache, 'session_20260628_2114_qualifying.csv',
+               _session_csv(68.6))
+        _write(cache, 'session_20260629_2114_qualifying.csv',
+               self._flagged(60.0, started='2026-06-29T21:14:00'))
+        session_db.sync()
+        best = session_db.overall_best('f1_25', 'formula1_2026', 'Monaco',
+                                       'qualifying')
+        assert best['best_lap_time'] == pytest.approx(68.6)
+
+    def test_excluded_session_is_not_a_prior_best(self, cache):
+        _write(cache, 'session_20260628_2114_qualifying.csv',
+               self._flagged(60.0))
+        _write(cache, 'session_20260630_2114_qualifying.csv',
+               _session_csv(70.0, started='2026-06-30T21:14:00'))
+        session_db.sync()
+        prior = session_db.prior_best('f1_25', 'formula1_2026', 'Monaco',
+                                      'qualifying',
+                                      datetime(2026, 6, 30, 21, 14),
+                                      'session_20260630_2114_qualifying.csv')
+        assert prior is None
+
+    def test_excluded_session_is_out_of_the_combo_history(self, cache):
+        _write(cache, 'session_20260628_2114_qualifying.csv',
+               _session_csv(68.6))
+        _write(cache, 'session_20260629_2114_qualifying.csv',
+               self._flagged(60.0, started='2026-06-29T21:14:00'))
+        session_db.sync()
+        hist = session_db.combo_history('f1_25', 'formula1_2026', 'Monaco',
+                                        'qualifying')
+        assert [r['filename'] for r in hist] == [
+            'session_20260628_2114_qualifying.csv']
+
+    def test_unflagging_puts_the_session_back(self, cache):
+        """The rows are append-only and last-wins, so X,excluded,0 restores it."""
+        fn = 'session_20260628_2114_qualifying.csv'
+        _write(cache, fn, self._flagged(60.0))
+        session_db.sync()
+        assert session_db.overall_best('f1_25', 'formula1_2026', 'Monaco',
+                                       'qualifying') is None
+        _write(cache, fn, self._flagged(60.0) + 'X,excluded,0\n')
+        session_db.sync()
+        best = session_db.overall_best('f1_25', 'formula1_2026', 'Monaco',
+                                       'qualifying')
+        assert best['best_lap_time'] == pytest.approx(60.0)
+
+    def test_notes_flag_and_conditions_are_indexed(self, cache):
+        _write(cache, 'session_20260628_2114_qualifying.csv',
+               _session_csv(68.6).replace(
+                   'S,track,Monaco',
+                   'S,track,Monaco\nS,weather,light_rain\n'
+                   'S,air_temp,18\nS,track_temp,24')
+               + 'N,2026-08-24T18:22:10,"New wheel, wrong settings."\n')
+        session_db.sync()
+        rec = session_db.all_sessions()[0]
+        assert rec['has_notes'] == 1
+        assert rec['weather'] == 'light_rain'
+        assert (rec['air_temp'], rec['track_temp']) == (18, 24)

@@ -375,3 +375,13 @@ class TestOnTheLine:
         new = self._hotlap(1, True)
         ids = [a['id'] for a in session_awards(prior + [new], new['filename'])]
         assert 'on_the_line' in ids
+
+
+def test_excluded_sessions_earn_nothing():
+    """A driver-excluded session is not a career feat: it earns no badge, and
+    it does not top up the count of one earned elsewhere."""
+    from sessionlog import achievements as _a
+    plain = _record(0)
+    flagged = _record(1, excluded=1)
+    assert _a.evaluate([plain, flagged]) == _a.evaluate([plain])
+    assert _a.session_awards([plain, flagged], flagged['filename']) == []

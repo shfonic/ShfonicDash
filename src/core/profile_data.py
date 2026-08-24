@@ -39,7 +39,12 @@ def compute_form(rows):
     from sessionlog import career, grading
     from sessionlog import records as session_db
     graded = []
-    for rec in rows[:_FORM_CAP]:
+    # Recent form is a judgement about the driver, so a session they have
+    # flagged as unrepresentative (a shakedown, wrong settings) is dropped
+    # before the window is taken — otherwise it would still push a real
+    # session out of the last _FORM_CAP.
+    from sessionlog.records import included
+    for rec in included(rows)[:_FORM_CAP]:
         try:
             pb = session_db.prior_best(
                 rec.get("game"), rec.get("car_class"), rec.get("track"),

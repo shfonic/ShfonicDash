@@ -78,7 +78,8 @@ def route(url):
             full = True
         elif path.startswith("/app/session/"):
             fname = unquote(path[len("/app/session/"):])
-            html = web_app.render_session(logs, fname)
+            html = web_app.render_session(logs, fname,
+                                          saved=_one(query, "saved") == "1")
     except Exception as e:                       # never crash the shell
         import logging
         logging.getLogger("webapp_pwa").exception("route failed")

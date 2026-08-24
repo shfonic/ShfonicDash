@@ -16,7 +16,10 @@ set_cache_dir() before first use.
 
 One row per CSV, shaped by parser.scan_session() — see its docstring for the
 field contract. Dates are stored as ISO strings and returned as datetimes.
-Records also carry a `favourite` flag (0/1); it is user metadata, not derived
+Two kinds of user metadata sit alongside the scanned facts, and they are
+stored differently for a reason. `excluded` / `has_notes` come from the CSV
+itself (X and N rows written by the companion), so they are plain scan fields
+and need no sidecar. `favourite` is a flag (0/1) not derived
 from the CSV, so its durable home is `.favourites.json` and the DB column is
 reconciled from that file on every sync. This is deliberate: the DB is
 disposable (deleted/corrupted/schema-bumped → rebuilt from the CSVs), and the
@@ -55,10 +58,14 @@ def set_cache_dir(path):
 # reconciled with rewind events; v12: start_position + perfect_lap for
 # achievements; v13: racing-line adherence facts for the on_the_line badge;
 # v14: assist usage counts for the "reduce assist reliance" goal mission;
-# v15: distance_m per session for the Personal Records total-distance stat).
+# v15: distance_m per session for the Personal Records total-distance stat;
+# v16: the driver's own post-session metadata (excluded / has_notes) plus the
+# conditions (weather, air/track temp) that were scanned but never indexed —
+# needed to filter a test session out of every record and, later, to compare
+# setups within a conditions band).
 # A mismatch (or a corrupt DB file) drops and recreates the table; sync()
 # then repopulates from the CSVs.
-SCHEMA_VERSION = 15
+SCHEMA_VERSION = 16
 
 _CREATE_SQL = """
 CREATE TABLE IF NOT EXISTS sessions (
@@ -102,6 +109,11 @@ CREATE TABLE IF NOT EXISTS sessions (
     abs_used_lap_count INTEGER,
     racing_line_used_lap_count INTEGER,
     gearbox_assist_used_lap_count INTEGER,
+    weather         TEXT,
+    air_temp        INTEGER,
+    track_temp      INTEGER,
+    excluded        INTEGER NOT NULL DEFAULT 0,
+    has_notes       INTEGER NOT NULL DEFAULT 0,
     file_size       INTEGER,
     file_mtime      REAL,
     favourite       INTEGER NOT NULL DEFAULT 0
@@ -126,7 +138,15 @@ _COLUMNS = ('filename', 'date', 'track', 'car', 'car_name', 'car_class',
             'best_line_dev',
             'tc_used_lap_count', 'abs_used_lap_count',
             'racing_line_used_lap_count', 'gearbox_assist_used_lap_count',
+            'weather', 'air_temp', 'track_temp',
+            'excluded', 'has_notes',
             'file_size', 'file_mtime')
+
+# Every aggregate/record query filters on this: a session the driver has
+# flagged (a shakedown, a session run on the wrong settings) stays in the
+# archive and in the lists, but must never set a record, move a trend, or
+# feed a goal. Kept as one constant so a new query can't quietly forget it.
+_NOT_EXCLUDED = 'AND excluded = 0 '
 
 
 # ---------------------------------------------------------------------------
@@ -387,8 +407,21 @@ def rebuild(progress=None):
 # Reads
 # ---------------------------------------------------------------------------
 
+def included(rows):
+    """Drop driver-excluded sessions from a row list.
+
+    all_sessions() deliberately returns everything — the history list, the
+    journal and the session detail must still show a session the driver has
+    flagged. It is the *derived* figures (career form, personal records,
+    trophies) that have to skip it, so every such consumer runs its rows
+    through here. The SQL queries above filter in the WHERE clause instead.
+    """
+    return [r for r in rows or [] if not r.get('excluded')]
+
+
 def all_sessions():
-    """Every indexed session, newest filename first."""
+    """Every indexed session, newest filename first (INCLUDING sessions the
+    driver has excluded from the calculations — see included())."""
     conn = _connect()
     try:
         rows = conn.execute(
@@ -412,6 +445,7 @@ def overall_best(game, car_class, track, session_type):
             'SELECT * FROM sessions '
             'WHERE game = ? AND car_class = ? AND track = ? '
             'AND session_type = ? AND best_lap_time IS NOT NULL '
+            + _NOT_EXCLUDED +
             'ORDER BY best_lap_time ASC, filename ASC LIMIT 1',
             (game, car_class, track, session_type)).fetchone()
         return _to_record(row) if row else None
@@ -440,6 +474,7 @@ def prior_best(game, car_class, track, session_type, before_date,
             'WHERE game = ? AND car_class = ? AND track = ? '
             'AND session_type = ? AND best_lap_time IS NOT NULL '
             'AND date IS NOT NULL '
+            + _NOT_EXCLUDED +
             'AND (date < ? OR (date = ? AND filename < ?)) '
             'ORDER BY best_lap_time ASC, filename ASC LIMIT 1',
             (game, car_class, track, session_type,
@@ -462,7 +497,7 @@ def combo_history(game, car_class, track, session_type,
         return []
     sql = ('SELECT * FROM sessions '
            'WHERE game = ? AND car_class = ? AND track = ? '
-           'AND session_type = ? AND date IS NOT NULL ')
+           'AND session_type = ? AND date IS NOT NULL ' + _NOT_EXCLUDED)
     args = [game, car_class, track, session_type]
     if up_to_date is not None:
         iso = up_to_date.isoformat()

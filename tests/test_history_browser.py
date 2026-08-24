@@ -211,6 +211,22 @@ class TestFocusAndDebriefSections:
         assert summary['focus_verdict']['title'] == 'CLEAN LAPS'
         assert session['debrief'] == {'feeling': 'good', 'goal': 'consistency'}
 
+    def test_driver_notes_and_exclusion_render_in_detail(self, tmp_path):
+        """The Pi shows both read-only — a session that no longer feeds the
+        records has to say so beside the grade it still displays."""
+        text = (_session_csv([91.2, 90.5, 90.9, 91.4], session_type='practice')
+                + 'N,2026-08-24T18:22:10,"New wheel\\nWrong settings"\n'
+                + 'X,excluded,1\n')
+        (tmp_path / 'session_20260707_1000_practice.csv').write_text(
+            text, encoding='utf-8')
+        b, _ = self._browser(tmp_path)
+        assert b._rows[0]['excluded'] == 1
+        b._open_detail(b._rows[0])
+        _, content = b._detail
+        assert content.get_height() > 200
+        b._draw_detail()          # multi-line note + excluded strip must not crash
+        b._draw_list()
+
     def test_no_focus_or_debrief_renders_without_those_sections(self, tmp_path):
         _write_sessions(tmp_path, 1)
         b, _ = self._browser(tmp_path)

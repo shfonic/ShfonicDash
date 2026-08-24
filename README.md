@@ -166,6 +166,10 @@ game menu (or open `http://<pi-ip>:8765/app`) to reach:
   racing line at mapped tracks)
 - **Race Engineer Notes** with corner mini-map thumbnails, a session **journal**,
   and a shareable coaching **brief** you can paste into an AI coach
+- **Driver notes** on any session — what you were testing, why it went the way
+  it did, anything the telemetry can't see — plus a switch that keeps a session
+  in the archive but out of your records, for a shakedown or a stint run on the
+  wrong settings. Both are written back to the Dash and travel with the session
 
 Every page is rendered from the same recorded session CSVs and the shared
 `sessionlog` engine, so the numbers match the Pi exactly. It's read/write over
@@ -178,7 +182,9 @@ standalone app that runs the *same* analysis engine entirely in your browser
 (via Pyodide), so you can review your whole archive **offline**, away from the
 car. Your Shfonic Dash serves it directly (no internet, no cloud); new sessions
 and track maps sync to the device whenever the two are on the same network, and
-sessions you delete on the Dash disappear from the app on the next sync.
+sessions you delete on the Dash disappear from the app on the next sync. Notes
+you write and sessions you star offline are saved on the device and pushed to
+the Dash the moment the two are back on the same network.
 
 ### Other Features
 

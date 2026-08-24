@@ -105,6 +105,10 @@ async function seedFromOPFS() {
       if (name.endsWith(".json"))
         pyodide.FS.writeFile(`${TRACKS}/${name}`, await opfsRead(tracksDir, name));
     }
+    try {   // starred sessions — sidecar next to the CSVs, absent until one is set
+      pyodide.FS.writeFile(`${LOGS}/.favourites.json`,
+                           await opfsRead(logsDir, ".favourites.json"));
+    } catch (e) { /* nothing starred yet */ }
     try {
       const root = await navigator.storage.getDirectory();
       pyodide.FS.writeFile(`${BUNDLE}/config.json`, await opfsRead(root, "config.json"));
@@ -240,6 +244,14 @@ document.addEventListener("click", (e) => {
 document.addEventListener("submit", async (e) => {
   const form = e.target;
   const action = form.getAttribute("action") || "";
+  // Every form in the offline app must be handled HERE. There is no server to
+  // post to: the pages are rendered locally by Pyodide, so a form left to the
+  // browser does a real network POST to the Pi with no session cookie and
+  // comes back {"error":"forbidden"}.
+  const notes = action.match(/^\/app\/session\/(.+)\/notes$/);
+  if (notes) { e.preventDefault(); await saveNotes(form, decodeURIComponent(notes[1])); return; }
+  const fav = action.match(/^\/app\/session\/(.+)\/favourite$/);
+  if (fav) { e.preventDefault(); await toggleFavourite(decodeURIComponent(fav[1])); return; }
   if (!action.includes("/driver/save")) return;   // only the profile editor
   e.preventDefault();
   const data = {};
@@ -273,6 +285,58 @@ config_store.set_profile(config_store.load(), _prof)
   navigate("/app/driver?saved=1");
   autoPush();
 });
+
+// Driver notes + the exclude-from-calculations flag. Written straight into the
+// on-device copy of the session CSV (the same X / N rows the Pi appends), then
+// flagged for push — so it works offline and lands on the Pi the moment it's
+// reachable, exactly like an edited track map.
+async function saveNotes(form, file) {
+  const data = new FormData(form);
+  pyodide.globals.set("note_file", file);
+  pyodide.globals.set("note_text", (data.get("notes") || "").toString());
+  pyodide.globals.set("note_excl", data.get("excluded") ? 1 : 0);
+  try {
+    await pyodide.runPythonAsync(`
+from core import session_notes
+from sessionlog.parser import parse
+_p = "${LOGS}/" + note_file
+with open(_p, encoding="utf-8") as _f:
+    _session = parse(_f.read(), note_file)
+session_notes.save(_p, note_text, bool(note_excl), session=_session)
+`);
+    // Persist the edited CSV out of the Pyodide FS into OPFS, or the note is
+    // lost on the next boot (OPFS is the durable archive; the FS is a cache).
+    const text = pyodide.FS.readFile(`${LOGS}/${file}`, { encoding: "utf8" });
+    await opfsWrite(await opfsDir("logs"), file, text);
+    markDirty("session:" + file);
+  } catch (err) {
+    console.warn("notes save failed", err);
+    alert("Could not save those notes.");
+    return;
+  }
+  navigate("/app/session/" + encodeURIComponent(file) + "?saved=1");
+  autoPush();
+}
+
+// The session star. Favourites are companion-side metadata the Pi never reads
+// (sessionlog.records keeps them in .favourites.json next to the CSVs), so this
+// one saves locally and is never pushed — there is nothing on the Pi to push to.
+async function toggleFavourite(file) {
+  pyodide.globals.set("fav_file", file);
+  try {
+    await pyodide.runPythonAsync(`
+from sessionlog import records
+records.set_cache_dir("${LOGS}")
+records.set_favourite(fav_file, not records.is_favourite(fav_file))
+`);
+    const text = pyodide.FS.readFile(`${LOGS}/.favourites.json`, { encoding: "utf8" });
+    await opfsWrite(await opfsDir("logs"), ".favourites.json", text);
+  } catch (err) {
+    console.warn("favourite toggle failed", err);
+    return;
+  }
+  render(currentFromHash());        // redraw the star in place, no history entry
+}
 
 $("fileinput").addEventListener("change", async (e) => {
   const files = [...e.target.files];
@@ -486,6 +550,14 @@ json.dumps({"name": name, "profile": config_store.profile(cfg)})`));
     await pushJson("/tracks/" + file, map);
     clearDirty(k);
   }
+  for (const k of dirtyKeys()) {             // sessions with edited driver notes
+    if (!k.startsWith("session:")) continue;
+    const file = k.slice(8);
+    const csv = await opfsRead(await opfsDir("logs"), file);
+    await req("/" + file, { method: "PUT", body: csv,
+                            headers: { "Content-Type": "text/csv" } });
+    clearDirty(k);
+  }
 }
 
 // Best-effort push right after a save — if the Pi is live, sync the change now
@@ -514,11 +586,18 @@ async function syncFromPi(auto) {
     const haveTracks = new Set(await opfsList(tracksDir));
 
     // ?all=1 → the whole archive, not just the Pi's share-window.
+    const dirtySessions = new Set(dirtyKeys()
+      .filter((k) => k.startsWith("session:")).map((k) => k.slice(8)));
     const idx = await (await pull("/index.json?all=1")).json();
     const piNow = new Set((idx.sessions || []).map((s) => s.filename));
     for (const s of (idx.sessions || [])) {
       const have = haveLogs.has(s.filename);
       if (have) {
+        // A local note edit that hasn't reached the Pi yet outranks the Pi's
+        // copy — pushDirty ran above, so a session: key still dirty means the
+        // push failed. Overwriting here would silently discard what the driver
+        // wrote (the same guard the track maps get below).
+        if (dirtySessions.has(s.filename)) continue;
         // Already have it — re-pull only if the Pi's copy was edited in place
         // (OCR fix, lap toggled valid/invalid). Compare content hashes; if the
         // Pi gave none or crypto is unavailable, keep the old skip behaviour.
@@ -542,6 +621,9 @@ async function syncFromPi(auto) {
     if (piNow.size > 0) {
       const local = localImportSet();
       for (const fname of haveLogs) {
+        // Dotfiles are sidecars (starred sessions), not sessions — the Pi never
+        // lists them, so an unguarded sweep would delete them every sync.
+        if (fname.startsWith(".")) continue;
         if (piNow.has(fname) || local.has(fname)) continue;
         await opfsDelete(logsDir, fname);
         try { pyodide.FS.unlink(`${LOGS}/${fname}`); } catch (e) {}

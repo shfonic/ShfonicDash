@@ -373,3 +373,49 @@ class TestLineViewer:
     def test_returns_none_for_missing_file(self, logs_dir):
         d, _ = logs_dir
         assert web_app.render_line_viewer(d, "session_20200101_0000_race.csv") is None
+
+
+class TestDriverNotes:
+    """The driver's own section on the session page: free-text reflection +
+    the exclude-from-calculations switch, saved back to the Pi."""
+
+    def _flag(self, logs_dir, *rows):
+        d, fname = logs_dir
+        path = os.path.join(d, fname)
+        with open(path, "a", encoding="utf-8") as f:
+            for row in rows:
+                f.write(row + "\n")
+        return d, fname
+
+    def test_editor_renders_on_the_session_page(self, logs_dir):
+        d, fname = logs_dir
+        html = web_app.render_session(d, fname)
+        _assert_well_formed(html)
+        assert f'action="/app/session/{fname}/notes"' in html
+        assert "name=notes" in html
+        assert "name=excluded" in html
+
+    def test_existing_note_and_flag_are_shown(self, logs_dir):
+        d, fname = self._flag(
+            logs_dir,
+            'N,2026-08-24T18:22:10,"Testing a new wheel, wrong settings."',
+            "X,excluded,1")
+        html = web_app.render_session(d, fname)
+        _assert_well_formed(html)
+        assert "Testing a new wheel, wrong settings." in html
+        assert "checked" in html
+        assert "EXCLUDED FROM CALCULATIONS" in html
+
+    def test_saved_banner_only_after_a_save(self, logs_dir):
+        d, fname = logs_dir
+        assert "savedbanner" not in web_app.render_session(d, fname)
+        html = web_app.render_session(d, fname, saved=True)
+        _assert_well_formed(html)
+        assert "savedbanner" in html
+
+    def test_excluded_session_is_marked_in_the_list(self, logs_dir):
+        d, _ = self._flag(logs_dir, "X,excluded,1")
+        html = web_app.render_sessions(d)
+        _assert_well_formed(html)
+        assert "EXCLUDED" in html
+        assert "srow" in html                       # still listed

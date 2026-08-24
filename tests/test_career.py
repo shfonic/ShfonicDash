@@ -131,3 +131,12 @@ def test_records_total_distance_sums_and_converts_to_km():
             _s('3.csv', distance_m=7004 * 2)]
     out = career.personal_records(recs)
     assert out['total_distance_km'] == round((5793 * 3 + 7004 * 2) / 1000.0, 1)
+
+
+def test_records_skip_driver_excluded_sessions():
+    """A session the driver flagged out of the calculations sets no career
+    record — the whole point of the flag is that it doesn't represent them."""
+    recs = [_s('a.csv', clean_streak=8),
+            _s('b.csv', clean_streak=27, excluded=1)]
+    out = career.personal_records(recs)
+    assert out['clean_streak']['value'] == 8

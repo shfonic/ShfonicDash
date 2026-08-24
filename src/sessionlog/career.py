@@ -149,7 +149,10 @@ def personal_records(records):
     per-combo walk as the ``breakthrough`` badge: the biggest single
     improvement over the personal best that stood going into a session.
     """
-    recs = list(records)
+    # Sessions the driver flagged out of the calculations never set a career
+    # record — a shakedown on the wrong settings is not a personal best, and
+    # not a broken clean streak either.
+    recs = [r for r in records or [] if not r.get('excluded')]
 
     clean_streak = None
     consistency = None

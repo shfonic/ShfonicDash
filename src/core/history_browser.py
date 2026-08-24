@@ -434,7 +434,11 @@ class HistoryBrowser:
         s.blit(t, (tx, rect.y + 10))
         date = row.get("date")
         when = date.strftime("%a %d %b %Y  %H:%M") if date else ""
-        subs = "    ".join(b for b in (row.get("game_name"), when) if b)
+        # An excluded session leads its meta line — the tail is what
+        # _ellipsize cuts, and this is the one thing about the row that
+        # changes how every number on it should be read.
+        flag = "EXCLUDED" if row.get("excluded") else ""
+        subs = "    ".join(b for b in (flag, row.get("game_name"), when) if b)
         subs = _ellipsize(self._f_sub, subs, rect.right - 16 - 70 - tx)
         sub  = self._f_sub.render(subs, True, DS.TEXT3)
         s.blit(sub, (tx, rect.y + 36))
@@ -485,6 +489,7 @@ class HistoryBrowser:
                  + 260    # journal section (label + up to 10 wrapped lines)
                  + 100    # focus verdict banner + detail line
                  + 60 + len(summary.get("objectives") or []) * 70  # session goals
+                 + 200    # driver notes (label + up to 6 wrapped lines)
                  + 450)   # debrief Q&A (label + up to 6 question/answer pairs)
         # depth=24: a default 32-bit offscreen surface carries garbage
         # alpha bytes that corrupt the blit to screen (text renders as
@@ -504,6 +509,14 @@ class HistoryBrowser:
             lt = self._f_sub.render(loc.upper(), True, DS.TEXT3)
             surf.blit(lt, (px, y))
             y += lt.get_height() + 8
+        # The driver has taken this session out of their records: say so at the
+        # top, next to the grade it still shows, so the numbers below are read
+        # as this session's own and not as part of the trend.
+        if session.get("excluded"):
+            xt = self._f_sub.render("EXCLUDED FROM CALCULATIONS", True,
+                                    DS.on_panel(DS.AMBER))
+            surf.blit(xt, (px, y))
+            y += xt.get_height() + 8
         panel_h, grade_w, gap = 108, 258, 12
         view._draw_grade_panel(surf, pygame.Rect(px, y, grade_w, panel_h))
         stats = [
@@ -704,6 +717,20 @@ class HistoryBrowser:
         # zoomed corner thumbnails on the Race Engineer Notes above carry the
         # off-line story legibly; the full zoomable line view lives in the web
         # companion's session viewer.)
+
+        # Driver notes — the driver's own account, kept as its own section
+        # (line breaks intact) rather than only as the journal's closing
+        # quote. Written from the companion; read-only here.
+        driver_note = (session.get("driver_notes") or "").strip()
+        if driver_note:
+            y += 8
+            y = self._section_label(surf, "DRIVER NOTES", px, y)
+            for para in driver_note.split("\n"):
+                if not para.strip():
+                    y += 8
+                    continue
+                y = view._draw_wrapped(surf, para.strip(), px, y, pw,
+                                       DS.TEXT2, max_lines=6) + 4
 
         # Journal — the session's story (sessionlog.journal): the biggest
         # thing that happened drives the entry, debrief answers woven in.

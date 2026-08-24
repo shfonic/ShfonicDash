@@ -11,6 +11,36 @@ history remains in git.
 
 ---
 
+## [0.113.1] — Keep the session, drop it from the maths (2026-08-24)
+
+- **A session can now be kept without letting it count.** Testing a new wheel,
+  a shakedown, forty laps run on settings that turned out to be wrong — until
+  now the only way to stop that dragging your records around was to delete it,
+  and lose the laps with it. A session can be flagged out of the calculations
+  instead: every lap stays, it still opens, still grades itself, still writes
+  its journal entry — it just stops setting personal bests, moving trends,
+  feeding goals or earning trophies. It is not a hidden session; it says
+  EXCLUDED on the list and at the top of its own page, so the numbers around it
+  are never quietly wrong.
+- **And you can say why, in your own words.** Every session gets a notes box —
+  what you were testing, why it went the way it did, anything the telemetry
+  can't see. Your note closes that session's journal entry, after everything
+  the app generated: the person who drove it gets the last word.
+- **It goes into the coaching brief too.** The share text has always ended with
+  a DRIVER SESSION REFLECTION heading and an empty space asking you to type
+  something in before sending it to an AI. Your note now fills it in — and an
+  excluded session says so, so a coach reads a slow session as a test rather
+  than a slump.
+- Both are edited in the web companion on your phone and written straight back
+  to the dashboard, which stores them in the session file itself — so they
+  travel with the session wherever it goes.
+- **The offline app saves them with the dashboard switched off**, and pushes
+  them across the moment it can see it again. Starring a session works offline
+  now too, which it never had.
+- The dashboard's history browser shows both, and the conditions each session
+  was driven in — weather and air/track temperature — are now stored in the
+  index, so sessions can be compared by what the weather was doing.
+
 ## [0.112.5] — Record mode crashed the moment it started (2026-08-18)
 
 - **Fixed: arming RECORD and picking a game quit the app instantly.** The

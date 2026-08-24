@@ -339,3 +339,26 @@ class TestBadgesWoven:
     def test_no_awards_no_change(self):
         assert _text(_session(), prior_best=88.8) \
             == _text(_session(), prior_best=88.8, awards=[])
+
+
+class TestDriverNote:
+    """The driver's own reflection closes the entry, after every generated
+    line — nothing the telemetry can produce should have the last word over
+    the person who drove it."""
+
+    def _with_note(self, note):
+        session = _session()
+        session['driver_notes'] = note
+        return journal_entry(session)['text']
+
+    def test_note_is_quoted_at_the_end(self):
+        text = self._with_note('Testing a new wheel, wrong settings.')
+        assert text.endswith('Driver note: "Testing a new wheel, wrong settings."')
+
+    def test_no_note_changes_nothing(self):
+        assert 'Driver note' not in journal_entry(_session())['text']
+
+    def test_multiline_note_is_collapsed_to_one_line(self):
+        text = self._with_note('Line one.\nLine two.')
+        assert 'Driver note: "Line one. Line two."' in text
+        assert '\n' not in text

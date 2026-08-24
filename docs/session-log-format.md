@@ -56,7 +56,7 @@ Files use a **typed-row CSV** format. The first column of every row is a row typ
 
 | Type | Description |
 |------|-------------|
-| `S` | Session metadata — key/value pair. All `S` rows appear first. |
+| `S` | Session metadata — key/value pair. All `S` rows appear first (post-hoc rows appended after the session closed — `D`, `N`, `X` — are the exception to "first"; they use their own row types precisely so the `S` block stays the session's own metadata). |
 | `GH` | Column header for `G` rows — written immediately before the first `G` row. |
 | `G` | Starting grid — one row per participant, written once from the first participant snapshot. For a race this is the starting grid; for qualifying/practice it is the participant roster. |
 | `H` | Column header for `L` rows — written immediately before the first `L` row. |
@@ -69,6 +69,8 @@ Files use a **typed-row CSV** format. The first column of every row is a row typ
 | `D` | Driver debrief answer — `D,<question_id>,<answer_id>`. Appended after the `Z` rows once the session has closed (the post-session questionnaire runs after the summary screen), so a file may gain `D` rows after first being read. v0.6.0+ |
 | `P` | Racing-line offset profile for one completed lap — `P,<lap_num>,<o0>,<o1>,…`. Written interleaved with `L` rows (after the lap's `L` row) for any F1 session at a track with a recorded racing line (all session types since v0.61.0; F1 hotlap/qualifying only in v0.26.0–v0.60.x). v0.26.0+ |
 | `W` | Raw driven path for one completed lap — `W,<lap_num>,<x0>,<z0>,<x1>,<z1>,…` in world decimetres, one `(x, z)` point per station (200 stations). Written interleaved with `L` rows (after the lap's `L` row) for any F1 session — **independent of whether a track map is recorded**, unlike the `P` row. The raw path is in the game's own world coordinates, so it draws on its own with no track map and lines up automatically when a map is recorded later; it also never distorts if the racing line is re-recorded. v0.74.0+ |
+| `X` | Post-session driver flag — `X,<flag>,<value>`. Appended to the closed file when the driver reviews the session in the companion. Currently one flag: `excluded` (`1`/`0`). Repeats allowed, **last wins**. v0.113.0+ |
+| `N` | Driver note — `N,<written_at>,<text>`. The driver's own free-text reflection on the session, appended (and re-appended when edited) after close. Repeats allowed, **last wins**; an empty text clears it. v0.113.0+ |
 | `F` | Driver-selected session focus — `F,<focus_id>`. Written once, near the top of the file, when the driver taps a focus chip on the pre-session card. The chip set is session-type-specific: lap sessions offer `faster`, `consistency`, `clean`, `just_drive`; races offer `clean_race`, `positions`, `race_pace`, `manage` (v0.62.0+). The summary reports how the session tracked against it. Absent when no focus was chosen. v0.35.0+ |
 | `O` | Tracked objective — `O,<type>,<target>,<baseline>`. Written once, near the top of the file, when the pre-session NEXT GOAL card is shown (auto-committed — unlike the `F` focus chip these need no tap). One row per data-backed objective. The summary/history browser evaluate each against the session and report met / missed / still-open. Absent when there was no history to derive objectives from. v0.55.0+ |
 
@@ -77,6 +79,48 @@ Additional row types may be introduced in future versions. Parsers should silent
 ### Tracked objectives (`O` rows, v0.55.0+)
 
 Data-backed goals the pre-session card set for the session, derived from the driver's history at the same combo (`sessionlog.goals`). The mission set is **session-type-specific** (v0.62.0+): lap sessions (hotlap/qualifying/practice) get the lap-time objectives; a race gets craft/position objectives instead. Written as `O,<type>,<target>,<baseline>`; `target`/`baseline` are type-interpreted strings (a lap time, a lap count, a corner id, …) and an empty cell means "not applicable". Types (stable ids in `sessionlog/objectives.py`): `clean_streak` (target = N consecutive clean laps; baseline = prior best streak), `no_flashbacks` (baseline = prior rewind count), `beat_time` (target = a lap time to beat, seconds), `convert_sectors` (target = the theoretical to reach), `tighten_spread` (baseline = prior clean-lap spread), `corner_limits` (target = corner label; baseline = prior track-limit warnings there), `corner_line` (target = corner label; baseline = prior line deviation in metres — F1 mapped tracks with line profiles only), `reduce_assists` (baseline = names of assists used last time), `finish_clean` (race — target = 0 incidents; baseline = prior contacts + penalties, v0.62.0+), `gain_positions` (race — baseline = places lost from the grid last race, v0.62.0+), `learn_track` (first visit — no target/baseline; scored from the ordered session's clean-lap pace trend, i.e. did lap times come down as the driver learned the layout. Written from the first-visit baseline card for lap sessions only, v0.64.0+). Parsers expose them as `session["objectives"] = [{"type", "target", "baseline"}, …]`; `sessionlog.objectives.evaluate_all()` scores them against the finished session (the `learn_track` verdict needs `progression_facts=` passed in). Consumers must tolerate unknown types (newer apps may add objectives).
+
+### Driver notes and exclusion (`N` / `X` rows, v0.113.0+)
+
+Two things a driver can only say **after** the session, once they have seen
+what it was. Both are written by the companion (web app → the Pi's log server,
+which appends to the CSV) rather than by the dashboard during the session, so
+like `D` rows they arrive **after** the `Z` rows and a file may gain them long
+after it was first read. Both are append-only and **last wins** — editing a
+note appends another `N` row rather than rewriting the file, which is what
+makes a session CSV safe to write to while something else reads it.
+
+**`X,excluded,1`** takes the session out of every **derived** figure: personal
+bests, prior-best comparisons, combo trends, career/recent-form grades,
+personal records and trophies. It is *not* a soft delete — the file, its laps
+and its own grade all stay, it still appears in session lists, the history
+browser and the journal, and it still produces a share brief. The case it
+exists for is a session the driver does not consider representative (a
+shakedown, a hardware test, a stint on the wrong settings) that they
+nonetheless want to keep. Consumers: filter it out of anything computed
+*across* sessions; keep it in anything that displays *this* session.
+
+**`N,<written_at>,<text>`** is free text. `written_at` is an ISO 8601 local
+datetime. Because the text is arbitrary, two rules apply to writers:
+
+- The row is written through a normal CSV writer, so commas and quotes are
+  quoted as usual.
+- **Newlines are escaped** (`\n` → the two characters `\` + `n`, and a
+  literal backslash is doubled) so the row is always **one physical line**.
+  Fast scanners read these files line-by-line, and a raw line break inside a
+  quoted field would derail them. `sessionlog.parser.escape_note()` is the
+  canonical writer-side helper; the parser unescapes on read.
+
+Parsers expose them as `session["excluded"]` (bool), `session["driver_notes"]`
+(str, `""` when none) and `session["driver_notes_at"]` (ISO str). The session
+index additionally carries `excluded` and `has_notes` as 0/1 columns.
+
+```csv
+Z,rewinds,1
+D,feeling,frustrated
+N,2026-08-24T18:22:10,"Testing the new wheel — wrong FFB and steering-range settings all session, so ignore the pace."
+X,excluded,1
+```
 
 ### Driver debrief (`D` rows, v0.6.0+)
 
@@ -105,6 +149,8 @@ events  = []   # in-session events (rewinds, pit stops, ...)
 gh = hh = rh = eh = []   # column headers for G, L, R, E rows
 
 summary = {}   # session summary stats
+flags   = {}   # post-session driver flags (X rows) — e.g. {'excluded': '1'}
+note    = ''   # driver's free-text reflection (N rows, last wins)
 
 for row in csv.reader(f):
     t = row[0]
@@ -118,6 +164,8 @@ for row in csv.reader(f):
     elif t == 'EH': eh = row[1:]
     elif t == 'E':  events.append(dict(zip(eh, row[1:])))
     elif t == 'Z':  summary[row[1]] = row[2]
+    elif t == 'X':  flags[row[1]] = row[2]        # post-session driver flags
+    elif t == 'N':  note = unescape(row[2])       # driver note (last wins)
     # silently ignore unknown row types
 ```
 
@@ -381,7 +429,7 @@ The same server (port 8765) also serves a browser mirror of the companion under 
 
 - `GET /app?key=<token>` — pairing. A valid `key` (checked against `api_token`, case-insensitive) responds `302` to `/app` with `Set-Cookie: shfonic_web=<hmac>; HttpOnly; SameSite=Strict; Path=/app`, stripping the key from the URL/history. The cookie value is an HMAC of the pairing token — the raw token never lands in the cookie jar.
 - Cookie-gated **GET** pages: `/app` (driver hub), `/app/driver`, `/app/sessions[?game=]`, `/app/browse[?g=&c=&t=&s=]` (records drill-down), `/app/favourites`, `/app/trophies`, `/app/trophy/<badge_id>` (badge detail — how-to + contributing sessions), `/app/journal`, `/app/settings`, `/app/tracks`, `/app/session/<file>.csv`, `/app/session/<file>.csv/share` (copy-to-clipboard share brief), `/app/session/<file>.csv/lines` (full line viewer — `404` when no racing-line data), `/app/track/<file>.json/map` (map editor), plus `/app/app.css`, `/app/img/<asset>.png` (helmet/logo assets) and `/app/status.json` (new-session poll). Without a cookie (and without a `key`) the pages return a friendly "scan the QR again" page (`200`, no data), not a raw `401`.
-- Cookie-gated **POST** actions (browser forms/fetch, not the Bearer API): `/app/session/<file>.csv/favourite` (toggle favourite, `303`), `/app/driver/save` (save the driver profile), `/app/track/<file>.json/save` (write an edited track map, same validation as the Bearer `PUT /tracks/`).
+- Cookie-gated **POST** actions (browser forms/fetch, not the Bearer API): `/app/session/<file>.csv/favourite` (toggle favourite, `303`), `/app/session/<file>.csv/notes` (save the driver's reflection + the exclude-from-calculations flag — appends the `N` / `X` rows above to the session CSV on the Pi and re-indexes it, `303` back to the session page with `?saved=1`), `/app/driver/save` (save the driver profile), `/app/track/<file>.json/save` (write an edited track map, same validation as the Bearer `PUT /tracks/`).
 - **Public** (no cookie, no key) home-screen assets — the browser fetches a Web App Manifest *without* credentials, so these sit outside the cookie gate; both are non-sensitive brand assets: `GET /app/manifest.webmanifest` (`application/manifest+json` — `name`/`short_name`/`display: standalone`/icon) and `GET /app/img/app-icon.png` (the app icon named by the manifest). `render_shell` also emits an `apple-touch-icon` link + `apple-mobile-web-app-title` so iOS "Add to Home Screen" installs a named, iconed, standalone app over plain HTTP (no service worker). The offline/PWA layer is a future phase.
 
 The JSON/CSV API endpoints above stay **Bearer-only** — the web cookie never authorises them, and the API path never accepts the cookie. When `web_app_mode` is `off` (Pi DATA tab), `/app` returns a "web companion is off" page even while the server runs for Share Logs. The QR shown on the DATA tab encodes `http://<lan-ip>:8765/app?key=<token>` for one-scan pairing.

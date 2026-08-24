@@ -16,6 +16,7 @@ import pytest
 
 from sessionlog.parser import (
     classify_laps,
+    escape_note,
     format_lap_time,
     format_sector_time,
     parse,
@@ -1167,3 +1168,80 @@ def test_scan_line_facts_with_track_map(tmp_path):
     assert rec["on_line_lap_count"] == 3
     assert rec["on_line_session"] is True
     trackmap.set_tracks_dir(None)
+
+
+# ---------------------------------------------------------------------------
+# Post-session driver metadata — X (excluded) and N (driver notes) rows
+# ---------------------------------------------------------------------------
+
+class TestDriverNotesAndExclusion:
+    def _csv(self, *extra):
+        return _typed_csv('S,version,1', 'S,game,f1_25',
+                          'S,session_type,hotlap', 'S,car_class,formula1',
+                          'S,track,Silverstone', LAP_HEADER,
+                          _lap(1, 91.2), _lap(2, 90.5), *extra)
+
+    def test_absent_rows_mean_included_and_unannotated(self):
+        s = parse(self._csv())
+        assert s['excluded'] is False
+        assert s['driver_notes'] == ''
+        assert s['driver_notes_at'] == ''
+
+    def test_excluded_flag(self):
+        assert parse(self._csv('X,excluded,1'))['excluded'] is True
+        assert parse(self._csv('X,excluded,0'))['excluded'] is False
+
+    def test_last_flag_row_wins(self):
+        """Editing is another append, never a rewrite — so the file can carry
+        the whole history of the driver changing their mind."""
+        s = parse(self._csv('X,excluded,1', 'X,excluded,0'))
+        assert s['excluded'] is False
+
+    def test_note_text_and_timestamp(self):
+        s = parse(self._csv(
+            'N,2026-08-24T18:22:10,"Testing a new wheel, wrong settings."'))
+        assert s['driver_notes'] == 'Testing a new wheel, wrong settings.'
+        assert s['driver_notes_at'] == '2026-08-24T18:22:10'
+
+    def test_last_note_wins_and_empty_clears(self):
+        s = parse(self._csv('N,2026-08-24T18:22:10,First go',
+                            'N,2026-08-24T18:30:00,'))
+        assert s['driver_notes'] == ''
+
+    def test_multiline_note_survives_the_round_trip(self):
+        """Notes are stored one-physical-line (newlines escaped), so the
+        line-oriented fast scanner can never be derailed by a line break."""
+        import csv as _csv
+        import io as _io
+        text = 'Line one\nLine two, with a comma\nAnd a backslash \\ too'
+        buf = _io.StringIO()
+        _csv.writer(buf).writerow(['N', '2026-08-24T18:22:10',
+                                   escape_note(text)])
+        row = buf.getvalue()
+        assert row.count('\n') == 1          # exactly the row terminator
+        s = parse(self._csv(row.rstrip('\r\n')))
+        assert s['driver_notes'] == text
+
+    def test_scan_reports_both(self, tmp_path):
+        p = tmp_path / 'session_20260824_1822_hotlap.csv'
+        p.write_text(self._csv(
+            'N,2026-08-24T18:22:10,"New wheel, wrong settings"',
+            'X,excluded,1'), encoding='utf-8')
+        rec = scan_session(str(p))
+        assert (rec['excluded'], rec['has_notes']) == (1, 1)
+
+    def test_scan_of_a_plain_file_reports_neither(self, tmp_path):
+        p = tmp_path / 'session_20260824_1822_hotlap.csv'
+        p.write_text(self._csv(), encoding='utf-8')
+        rec = scan_session(str(p))
+        assert (rec['excluded'], rec['has_notes']) == (0, 0)
+
+    def test_a_note_containing_a_row_code_cannot_forge_a_lap(self, tmp_path):
+        """The scanner reads line-by-line; a note is one line, so text that
+        looks like an L row is just text."""
+        p = tmp_path / 'session_20260824_1822_hotlap.csv'
+        p.write_text(self._csv(
+            'N,2026-08-24T18:22:10,"L,3,1.234 was my target"'), encoding='utf-8')
+        rec = scan_session(str(p))
+        assert rec['lap_count'] == 2
+        assert parse(p.read_text())['driver_notes'] == 'L,3,1.234 was my target'

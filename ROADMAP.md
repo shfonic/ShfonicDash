@@ -134,6 +134,11 @@ session types:
   loop (already shipped) with a matching debrief question and web-companion parity.
 - **Car setup capture (F1)** — record the setup each lap was driven on so the
   archive can suggest the setup that works best at a given track and conditions.
+  A setup is a timeline rather than a session-wide constant: brake bias and
+  differential are dials you move lap by lap, so the changes are recorded as
+  they happen and each lap is credited to the setup it was actually driven on.
+  The conditions half of this — weather and air/track temperature per session —
+  already ships.
 - **Post-session AI debrief** — an on-device coaching summary that reads the
   session's lap, sector and pace data and calls out weak sectors, pace trends and
   consistency in plain English. Nothing like this exists for console games today.

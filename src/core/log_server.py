@@ -499,9 +499,10 @@ class _Handler(BaseHTTPRequestHandler):
         return morsel.value if morsel else ""
 
     def do_POST(self):
-        """Cookie-authed web-companion actions: favourite toggle + track-map
-        save. (The JSON/CSV sync API uses PUT with Bearer auth, unchanged.)
-        Non-/app POST isn't used; reject it."""
+        """Cookie-authed web-companion actions: favourite toggle, driver
+        notes/exclude, driver profile + track-map save. (The JSON/CSV sync API
+        uses PUT with Bearer auth, unchanged.) Non-/app POST isn't used;
+        reject it."""
         from core import web_app
         path = urlsplit(self.path).path
         token = getattr(self.server, "api_token", "") or ""
@@ -511,9 +512,12 @@ class _Handler(BaseHTTPRequestHandler):
             self._reject(403, "forbidden")
             return
         fav = re.match(r"^/app/session/(session_[^/]+\.csv)/favourite$", path)
+        notes = re.match(r"^/app/session/(session_[^/]+\.csv)/notes$", path)
         save = re.match(r"^/app/track/([A-Za-z0-9][A-Za-z0-9_-]*\.json)/save$", path)
         if fav:
             self._web_toggle_favourite(fav.group(1))
+        elif notes:
+            self._web_save_notes(notes.group(1))
         elif save:
             self._web_save_track(save.group(1))
         elif path == "/app/driver/save":
@@ -548,6 +552,40 @@ class _Handler(BaseHTTPRequestHandler):
             logging.getLogger("log_server").exception("driver save failed")
         self.send_response(303)
         self.send_header("Location", "/app/driver?saved=1")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def _web_save_notes(self, filename: str):
+        """Save the driver's reflection + the exclude-from-calculations flag,
+        edited on the web session page (URL-encoded body).
+
+        This is the sync back to the Pi: the browser is talking to the Pi's own
+        server, so "apply" and "sync" are the same act — the rows land in the
+        session CSV (the archive's source of truth) and the index row is
+        refreshed, so the next page load already reflects it."""
+        from urllib.parse import parse_qs
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+        except ValueError:
+            length = 0
+        body = self.rfile.read(length) if 0 < length <= 65536 else b""
+        form = parse_qs(body.decode("utf-8", "replace"), keep_blank_values=True)
+        text = (form.get("notes") or [""])[0]
+        excluded = bool((form.get("excluded") or [""])[0])
+
+        path = os.path.join(self.server.logs_dir, filename)
+        if os.path.isfile(path):
+            try:
+                from core import session_notes
+                from sessionlog.parser import parse
+                with open(path, encoding="utf-8") as f:
+                    session = parse(f.read(), filename)
+                session_notes.save(path, text, excluded, session=session)
+            except Exception:
+                import logging
+                logging.getLogger("log_server").exception("notes save failed")
+        self.send_response(303)
+        self.send_header("Location", f"/app/session/{filename}?saved=1")
         self.send_header("Content-Length", "0")
         self.end_headers()
 
@@ -734,8 +772,10 @@ class _Handler(BaseHTTPRequestHandler):
                     self._send_html(404, web_app.render_shell(
                         "Not found", '<p class="empty">Unknown session.</p>'))
                 else:
+                    saved = (query.get("saved") or [""])[0] == "1"
                     self._send_html(200,
-                                    web_app.render_session(logs_dir, filename))
+                                    web_app.render_session(logs_dir, filename,
+                                                           saved=saved))
             else:
                 self._send_html(404, web_app.render_shell(
                     "Not found", '<p class="empty">Page not found.</p>'))

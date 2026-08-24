@@ -1113,17 +1113,39 @@ def format_for_ai(session, *, profile=None, track_map=None, journal_entry=None):
             lines.append(note)
 
     # ── driver notes ───────────────────────────────────────────────────────
-    # Placeholder for driver to add their reflection from that session
+    # The driver's own reflection (N row, v0.113.0+) when they wrote one;
+    # otherwise the prompt that invites them to type one in before sending.
+    # Either way the AI guidance below it is identical — the reflection is
+    # context for the telemetry, never a replacement for it.
     lines.append("")
     lines.append("DRIVER SESSION REFLECTION")
     lines.append("-" * 38)
-    lines.append("(Driver: add your own thoughts on the session below. "
-                 "AI: treat the telemetry as the primary source of truth. "
-                 "Use the driver's reflection to provide context, explain "
-                 "anomalies, or prioritise coaching, but do not allow "
-                 "subjective impressions to override objective telemetry. "
-                 "If no reflection is provided, base coaching solely on "
-                 "the telemetry.)")
+    note = (session.get('driver_notes') or '').strip()
+    if note:
+        lines.append(note)
+        lines.append("")
+        if session.get('excluded'):
+            # The driver has flagged this session out of their own records.
+            # Say so: without it a coach reads a slow session as a slump,
+            # when the driver has already told us it doesn't represent them.
+            lines.append("(The driver has excluded this session from their "
+                         "records — they consider it unrepresentative, e.g. a "
+                         "shakedown or a hardware/settings test. Coach it on "
+                         "its own terms and do not treat it as a fall in "
+                         "form.)")
+        lines.append("(AI: treat the telemetry as the primary source of "
+                     "truth. Use the driver's reflection above to provide "
+                     "context, explain anomalies, or prioritise coaching, "
+                     "but do not allow subjective impressions to override "
+                     "objective telemetry.)")
+    else:
+        lines.append("(Driver: add your own thoughts on the session below. "
+                     "AI: treat the telemetry as the primary source of truth. "
+                     "Use the driver's reflection to provide context, explain "
+                     "anomalies, or prioritise coaching, but do not allow "
+                     "subjective impressions to override objective telemetry. "
+                     "If no reflection is provided, base coaching solely on "
+                     "the telemetry.)")
     lines.append("")
 
     return "\n".join(lines)

@@ -13,6 +13,8 @@ Supports two CSV formats produced by the Pi:
     L   — one completed lap
     RH  — column headers for R rows
     R   — final standings
+    X   — post-session driver flag (X,excluded,1) — appended after close
+    N   — post-session driver note (N,<written_at>,<text>) — appended after close
     (anything else is silently ignored)
 
   OLD (flat) format — plain header row + data rows:
@@ -108,6 +110,15 @@ Output session dict shape:
                                                    # questions repeat the D
                                                    # row. Use debrief.answers_for()
                                                    # rather than either directly.
+    "excluded":  bool,          # X row (v0.113.0+): the driver has flagged this
+                                # session out of every DERIVED figure — records,
+                                # trends, career stats, trophies. It stays in the
+                                # archive, the journal and the lists; nothing
+                                # computed from other sessions may count it.
+    "driver_notes": str,        # N row (v0.113.0+): the driver's own free-text
+                                # reflection ("" when none). Written long after
+                                # the session closed, from the companion.
+    "driver_notes_at": str,     # ISO timestamp the note was last saved ("" none)
     "summary":   { "fastest_lap", "avg_clean_lap", "std_dev",     # floats | None (from Z rows)
                    "invalid_laps", "rewinds", "restarts" },       # ints | None
     "rewinds_reliable": bool,   # False for pre-v0.1.133 files with pit events:
@@ -232,6 +243,10 @@ def scan_session(filepath):
         pit/SC and cool-down laps),
       cons_band_count (int — of those, laps within 1% of the session's
         best such lap: "on-pace" laps for the driver profile),
+      excluded (int 0/1 — the driver has flagged this session out of the
+        calculations (X row). Every aggregate query in records.py filters
+        it out; the session itself is still listed and still journalled),
+      has_notes (int 0/1 — the session carries a driver note (N row)),
       tc_used_lap_count (int — laps where traction control reached above
         off at any point; 0 for non-F1 and files predating v0.40.0),
       abs_used_lap_count (int — same for ABS),
@@ -623,7 +638,7 @@ def _is_typed_format(csv_text):
 def _parse_typed(csv_text, filename=""):
     (meta, grid, lap_rows, standings, event_rows, summary_raw,
      debrief, debrief_multi, focus, objectives,
-     paths, wpaths) = _parse_typed_rows(csv_text)
+     paths, wpaths, flags, driver_notes, notes_at) = _parse_typed_rows(csv_text)
 
     car_name        = meta.get("car_name") or None
     car_class       = meta.get("car_class", "")
@@ -715,6 +730,13 @@ def _parse_typed(csv_text, filename=""):
         "debrief_multi":  debrief_multi,  # {question_id: [answer_id, ...]}
         "focus":          focus,     # driver-selected focus id ('' none) from the F row
         "objectives":     objectives,  # tracked objectives from O rows
+        # Post-session driver metadata (X / N rows, v0.113.0+). `excluded`
+        # keeps a session in the archive but out of every derived figure —
+        # records, trends, career stats, trophies; `driver_notes` is the
+        # driver's own free-text reflection on why it went the way it did.
+        "excluded":       is_excluded(flags),
+        "driver_notes":   driver_notes,
+        "driver_notes_at": notes_at,
         "rewinds_reliable": rewinds_reliable,
         "line_ref":       (meta.get("line_ref") or "").strip(),  # attempts of the line captured against
     }
@@ -859,9 +881,27 @@ def _scan_typed(content, filename):
     events    = []
     grid      = []
     paths     = {}   # lap_num -> [offset metres] from P rows
+    flags     = {}   # X rows — post-session driver flags (last wins)
+    note      = ''   # N rows — post-session driver note (last wins)
     for line in content.split('\n'):
         s = line.strip()
-        if s.startswith('P,'):
+        if s.startswith('X,'):
+            parts = s.split(',', 2)
+            if len(parts) >= 3:
+                flags[parts[1]] = parts[2]
+        elif s.startswith('N,'):
+            # Free text: comma/quote-bearing, so this one row is read through
+            # the csv module rather than split. Notes are written as a single
+            # physical line (newlines escaped), so no lookahead is needed.
+            try:
+                row = next(csv.reader(io.StringIO(s)))
+            except (StopIteration, csv.Error):
+                row = []
+            if len(row) >= 3:
+                note = _unescape_note(row[2])
+            elif len(row) == 2:
+                note = ''
+        elif s.startswith('P,'):
             parts = s.split(',')
             ln = _path_lap_num(parts)
             if ln is not None:
@@ -973,6 +1013,11 @@ def _scan_typed(content, filename):
         'start_position': start_position,
         'lap_count':      len(timed),
         'distance_m':     _session_distance_m(game, track, len(timed)),
+        # Post-session driver metadata (v0.113.0+). `excluded` is what every
+        # aggregate query filters on; `has_notes` lets a list show the marker
+        # without opening the CSV (the note text itself comes from parse()).
+        'excluded':       1 if is_excluded(flags) else 0,
+        'has_notes':      1 if note.strip() else 0,
         **facts,
         **line_facts,
     }
@@ -1041,6 +1086,9 @@ def _parse_flat(csv_text, filename=""):
         "debrief_multi":  {},     # flat format predates the D row
         "focus":          None,   # flat format predates the F row
         "objectives":     [],     # flat format predates the O row
+        "excluded":       False,  # flat format predates the X row
+        "driver_notes":   "",     # flat format predates the N row
+        "driver_notes_at": "",
         "rewinds_reliable": True,   # no events, so nothing spurious
     }
 
@@ -1127,6 +1175,8 @@ def _scan_flat_summary(content, filename):
         'start_position': None,   # no grid rows in flat format
         'lap_count':      len(timed),
         'distance_m':     None,   # flat format stores no track name
+        'excluded':       0,      # flat format predates the X row
+        'has_notes':      0,      # flat format predates the N row
         **_scan_facts(timed, session_type=session_type),
     }
 
@@ -1150,6 +1200,12 @@ def _parse_typed_rows(csv_text):
     debrief_multi = {}
     focus     = None   # driver-selected focus id from the F row
     objectives = []    # tracked objectives (O rows) — see sessionlog.objectives
+    # Post-session driver metadata, written long after the session closed (the
+    # driver reviewing it in the companion). Both are append-only "last wins",
+    # exactly like D rows: the file is only ever appended to, never rewritten.
+    flags     = {}     # X rows — X,<flag>,<value>; currently only `excluded`
+    note      = ""     # N rows — N,<written_at>,<text>
+    note_at   = ""
     paths     = {}   # lap_num -> [offset metres per station] from P rows
     wpaths    = {}   # lap_num -> [(x, z) metres] driven path from W rows
     gh = hh = rh = eh = []
@@ -1176,6 +1232,15 @@ def _parse_typed_rows(csv_text):
                 "target":   row[2] if len(row) >= 3 else "",
                 "baseline": row[3] if len(row) >= 4 else "",
             })
+        elif t == "X" and len(row) >= 3:
+            flags[row[1]] = row[2]
+        elif t == "N" and len(row) >= 2:
+            # N,<written_at>,<text>. The text is stored with newlines escaped
+            # so a note is always ONE physical line — the fast line-oriented
+            # scanner (and any consumer splitting on newlines) can never be
+            # derailed by a driver pressing return mid-note.
+            note_at = row[1]
+            note    = _unescape_note(row[2] if len(row) >= 3 else "")
         elif t == "GH": gh = row[1:]
         elif t == "H":  hh = row[1:]
         elif t == "RH": rh = row[1:]
@@ -1190,7 +1255,41 @@ def _parse_typed_rows(csv_text):
         # silently ignore unknown row types
 
     return (meta, grid, lap_rows, standings, events, summary, debrief,
-            debrief_multi, focus, objectives, paths, wpaths)
+            debrief_multi, focus, objectives, paths, wpaths,
+            flags, note, note_at)
+
+
+# ---------------------------------------------------------------------------
+# Driver notes (N rows) — free text, so it needs an escape for the one
+# character that would break the row: a newline. Everything else (commas,
+# quotes) the csv module handles on its own.
+# ---------------------------------------------------------------------------
+
+def escape_note(text):
+    """Free text → one physical CSV field (newlines escaped). Writers only."""
+    return (text or "").replace("\\", "\\\\").replace("\r\n", "\n") \
+                       .replace("\r", "\n").replace("\n", "\\n")
+
+
+def _unescape_note(text):
+    """Inverse of escape_note — `\\n` back to real newlines."""
+    out, i, n = [], 0, len(text or "")
+    while i < n:
+        c = text[i]
+        if c == "\\" and i + 1 < n:
+            nxt = text[i + 1]
+            if nxt == "n":
+                out.append("\n"); i += 2; continue
+            if nxt == "\\":
+                out.append("\\"); i += 2; continue
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
+def is_excluded(flags):
+    """True when the driver has flagged this session out of the calculations."""
+    return str((flags or {}).get("excluded", "")).strip() in ("1", "true", "True")
 
 
 def _path_lap_num(row):
@@ -1475,6 +1574,7 @@ def _empty_session(filename):
         "best_lap_time": None, "laps": [], "events": [], "grid": [], "standings": [],
         "summary": {}, "debrief": {}, "debrief_multi": {},
         "focus": None, "objectives": [],
+        "excluded": False, "driver_notes": "", "driver_notes_at": "",
         "rewinds_reliable": True,
     }
 

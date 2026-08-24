@@ -449,6 +449,16 @@ footer.foot{color:var(--text4);font-size:11px;text-align:center;margin-top:22px;
 .swatches span{display:block;width:100%;height:100%;border-radius:50%;border:1px solid rgba(0,0,0,.3)}
 .savebtn{width:100%;padding:14px;border-radius:var(--rad);border:none;background:var(--amber);
   color:var(--amber-ink);font-weight:600;font-size:14px;letter-spacing:.06em;text-transform:uppercase;cursor:pointer}
+.dnote{width:100%;background:var(--panel2);border:1px solid var(--border);
+  border-radius:var(--rad);color:var(--text);font-size:15px;padding:11px 12px;
+  font-family:var(--mono);line-height:1.5;resize:vertical;-webkit-appearance:none;appearance:none}
+.exsw{display:flex;gap:11px;align-items:flex-start;margin:0 0 14px;cursor:pointer}
+.exsw input{margin:2px 0 0;width:18px;height:18px;accent-color:var(--amber);flex:none}
+.exl{display:block;font-size:13px;font-weight:600}
+.exh{display:block;color:var(--text3);font-size:11px;line-height:1.45;margin-top:3px}
+.nmark{color:var(--text3);font-size:12px}
+.exchip{display:inline-block;border:1px solid var(--text3);color:var(--text3);
+  border-radius:4px;padding:2px 6px;font-size:10px;letter-spacing:.1em;font-weight:600}
 .savedbanner{margin:0 0 14px;padding:11px 14px;border-radius:var(--rad);
   border:1px solid color-mix(in oklch,var(--green) 55%,transparent);
   background:color-mix(in oklch,var(--green) 16%,transparent);color:var(--green);
@@ -1369,11 +1379,20 @@ def _session_row(rec, record_time=None, compact=False) -> str:
     valid = rec.get("valid_lap_count")
     ok = ' <span class=ok>✓</span>' if valid else ""
     href = f'/app/session/{_esc(rec["filename"])}'
+    # Excluded sessions still list — they are part of the driver's history —
+    # but a row that never fed the records around it has to say so, or the
+    # list looks like it forgot a personal best.
+    mark = ('<span class=exchip style="margin-left:8px">EXCLUDED</span>'
+            if rec.get("excluded") else "")
+    # A muted mark, not the green ✓ (that one means "valid laps") — the note
+    # is a property of the row, not a verdict on it.
+    note = (' <span class=nmark title="Driver note">✎</span>'
+            if rec.get("has_notes") else "")
 
     if compact:
         return (
             f'<a class=srow href="{href}">'
-            f'<div class=r1>{_esc(_fmt_date(rec.get("date")))}'
+            f'<div class=r1>{_esc(_fmt_date(rec.get("date")))}{note}{mark}'
             f'<span class=spacer></span>{grade_html}</div>'
             f'<div class=r2>{best_html}<span class=spacer></span>'
             f'<span class=r3>{laps} lap{"s" if laps != 1 else ""}{ok}</span></div></a>')
@@ -1382,7 +1401,7 @@ def _session_row(rec, record_time=None, compact=False) -> str:
     return (
         f'<a class=srow href="{href}">'
         f'<div class=r1>{_esc(_fmt_day(rec.get("date")))} '
-        f'{_badge(rec.get("session_type"), rec.get("session_subtype"))}'
+        f'{_badge(rec.get("session_type"), rec.get("session_subtype"))}{note}{mark}'
         f'<span class=spacer></span>{grade_html}</div>'
         f'<div class=r2><span class=name>{_esc(name)}</span>{best_html}</div>'
         f'<div class=r3>{_esc(rec.get("game_name") or "")}'
@@ -1855,7 +1874,7 @@ def _qs(d: dict) -> str:
 
 # ── page: session detail ────────────────────────────────────────────────────
 
-def render_session(logs_dir: str, filename: str) -> str:
+def render_session(logs_dir: str, filename: str, saved: bool = False) -> str:
     from core.summary_data import build_summary
     from sessionlog import circuits
     from sessionlog.parser import format_lap_time, parse
@@ -1897,6 +1916,7 @@ def render_session(logs_dir: str, filename: str) -> str:
     body += _minimap_card(session, summary, filename)
     body += _standings_table(session, format_lap_time)
     body += _notes_block(summary)
+    body += _driver_notes_block(session, filename, saved)
     body += (f'<textarea id=sharesrc hidden>{_esc(brief)}</textarea>'
              '<script>(function(){var b=document.getElementById("sharebtn"),'
              'a=document.getElementById("sharesrc");if(!b||!a)return;'
@@ -2044,6 +2064,9 @@ def _detail_header(summary, session, fmt, is_race, logs_dir, share="") -> str:
         f'<div class=top><div class=track-title style="font-size:24px">{_esc(title)}</div>'
         f'<div style="display:flex;align-items:center;gap:12px">'
         f'{_badge(session.get("session_type"), session.get("session_subtype"))}{share}{star}</div></div>'
+        + ('<div class=facts style="margin-top:6px"><span class=exchip>'
+           'EXCLUDED FROM CALCULATIONS</span></div>'
+           if session.get("excluded") else "")
         + (f'<div class=loc>{_esc(loc)}</div>' if loc else "")
         + f'<div class=loc>{_esc(summary["game_name"])}'
           f'{"  ·  " + _esc(car) if car else ""}'
@@ -2184,6 +2207,44 @@ def _notes_block(summary) -> str:
     if not body:
         return ""
     return f'<div class=sec><p class=label>Race engineer notes</p>{body}</div>'
+
+
+def _driver_notes_block(session, filename, saved=False) -> str:
+    """The driver's own section: free-text reflection + the exclude switch.
+
+    It sits AFTER the race engineer notes deliberately — the generated read of
+    the session comes first, then the driver's answer to it. Saving posts back
+    to the Pi, which appends the rows to the session CSV itself, so the note
+    travels with the session everywhere the file goes (journal, share brief,
+    the companion after its next sync).
+    """
+    note = session.get("driver_notes") or ""
+    excluded = bool(session.get("excluded"))
+    when = (session.get("driver_notes_at") or "").replace("T", " ")[:16]
+
+    banner = ('<div class=savedbanner id=savedbanner>Saved to the dashboard.</div>'
+              '<script>setTimeout(function(){var b='
+              'document.getElementById("savedbanner");'
+              'if(b)b.classList.add("hide");},2600);</script>') if saved else ""
+
+    check = " checked" if excluded else ""
+    return (
+        f'<div class=sec><p class=label>Driver notes</p>{banner}'
+        f'<form method=post action="/app/session/{_esc(filename)}/notes">'
+        f'<div class=field>'
+        f'<textarea name=notes rows=5 maxlength=2000 class=dnote '
+        f'placeholder="What was this session about? Anything the telemetry '
+        f'can\u2019t see \u2014 a new wheel, wrong settings, a bad day.">'
+        f'{_esc(note)}</textarea></div>'
+        f'<label class=exsw><input type=checkbox name=excluded value=1{check}>'
+        f'<span><span class=exl>Exclude from calculations</span>'
+        f'<span class=exh>Keeps every lap in the archive, but stops this '
+        f'session counting towards records, trends, career stats and '
+        f'trophies.</span></span></label>'
+        f'<button class=savebtn type=submit>Save notes</button></form>'
+        + (f'<p class=muted style="margin:10px 0 0;font-size:11px">'
+           f'Last saved {_esc(when)}</p>' if when and note else "")
+        + '</div>')
 
 
 def _award_lines(awards) -> str:

@@ -523,6 +523,49 @@ class TestWebCompanion:
         cookie = f"shfonic_web={web_app.session_cookie(self.TOKEN)}"
         assert self._post(url, cookie=cookie) == 303      # toggles + redirects
 
+    def test_notes_post_writes_to_the_csv(self, server, tmp_path):
+        """The web companion's save IS the sync back to the Pi: the rows land
+        in the session CSV the dashboard itself reads."""
+        from urllib.parse import urlencode
+        from core import web_app
+        from sessionlog.parser import parse
+        _, base = server
+        fn = "session_20260101_1200_race.csv"
+        (tmp_path / fn).write_text(
+            "S,version,1\nS,game,f1_25\nS,session_type,race\n"
+            "S,car_class,formula1\nS,track,Monza\n"
+            "H,lap_num,lap_time,invalid,rewinds\nL,1,90.5,0,0\n",
+            encoding="utf-8")
+        url = f"{base}/app/session/{fn}/notes"
+        body = urlencode({"notes": "New wheel, wrong settings",
+                          "excluded": "1"}).encode()
+        assert self._post(url) == 403                      # no cookie
+        cookie = f"shfonic_web={web_app.session_cookie(self.TOKEN)}"
+        assert self._post(url, cookie=cookie, body=body) == 303
+        session = parse((tmp_path / fn).read_text(encoding="utf-8"), fn)
+        assert session["driver_notes"] == "New wheel, wrong settings"
+        assert session["excluded"] is True
+
+    def test_notes_post_can_clear_both(self, server, tmp_path):
+        from urllib.parse import urlencode
+        from core import web_app
+        from sessionlog.parser import parse
+        _, base = server
+        fn = "session_20260101_1300_race.csv"
+        (tmp_path / fn).write_text(
+            "S,version,1\nS,game,f1_25\nS,session_type,race\n"
+            "S,car_class,formula1\nS,track,Monza\n"
+            "H,lap_num,lap_time,invalid,rewinds\nL,1,90.5,0,0\n"
+            "N,2026-01-01T13:00:00,Old note\nX,excluded,1\n",
+            encoding="utf-8")
+        cookie = f"shfonic_web={web_app.session_cookie(self.TOKEN)}"
+        url = f"{base}/app/session/{fn}/notes"
+        assert self._post(url, cookie=cookie,
+                          body=urlencode({"notes": ""}).encode()) == 303
+        session = parse((tmp_path / fn).read_text(encoding="utf-8"), fn)
+        assert session["driver_notes"] == ""
+        assert session["excluded"] is False
+
     def test_unknown_post_is_404(self, server):
         from core import web_app
         _, base = server

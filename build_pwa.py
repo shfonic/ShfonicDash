@@ -46,6 +46,10 @@ CORE_MODULES = [
     "summary_data.py",
     "insights.py",
     "config_store.py",
+    # Writes the driver's notes / exclude flag into a session CSV. Pure stdlib
+    # + sessionlog, so it runs under Pyodide: the offline app edits its own
+    # OPFS copy and pushes the file back to the Pi (PUT /<file>.csv).
+    "session_notes.py",
 ]
 CORE_ASSETS = ["session_viewer.html", "track_viewer.html"]
 # Only images web_app actually emits under /app/img/. The header uses the

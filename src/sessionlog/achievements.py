@@ -227,7 +227,14 @@ def evaluate(records):
     Only earned badges appear; the gallery unions this with BADGES for
     the unearned outlines.
     """
-    recs = sorted((r for r in records if r.get('filename')), key=_chrono)
+    # Excluded sessions earn nothing and count towards nothing: the driver
+    # has said this one doesn't represent them, so a badge off the back of it
+    # would be as wrong as a personal best off the back of it. (session_awards
+    # diffs two evaluate() calls, so an excluded session simply awards
+    # nothing — no special case needed there.)
+    recs = sorted((r for r in records
+                   if r.get('filename') and not r.get('excluded')),
+                  key=_chrono)
 
     earned = {}
 

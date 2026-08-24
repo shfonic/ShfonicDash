@@ -61,3 +61,35 @@ def test_pure_stdlib_no_toolkit_imports():
     src = open(s.__file__, encoding="utf-8").read()
     assert "import pygame" not in src
     assert "import ui" not in src
+
+
+class TestDriverReflection:
+    """The brief's DRIVER SESSION REFLECTION section carries the driver's own
+    note when they wrote one, and keeps the type-it-in prompt when they
+    didn't — the AI guidance around it is the same either way."""
+
+    def test_note_replaces_the_placeholder_prompt(self):
+        session = _session()
+        session['driver_notes'] = 'New wheel, wrong FFB settings all session.'
+        txt = share.format_for_ai(session)
+        assert 'DRIVER SESSION REFLECTION' in txt
+        assert 'New wheel, wrong FFB settings all session.' in txt
+        assert 'add your own thoughts' not in txt
+        assert 'primary source of truth' in txt
+
+    def test_no_note_keeps_the_prompt(self):
+        txt = share.format_for_ai(_session())
+        assert 'add your own thoughts' in txt
+
+    def test_excluded_session_says_so(self):
+        session = _session()
+        session['driver_notes'] = 'Shakedown only.'
+        session['excluded'] = True
+        txt = share.format_for_ai(session)
+        assert 'excluded this session from their records' in txt
+
+    def test_excluded_without_a_note_does_not_claim_a_reflection(self):
+        session = _session()
+        session['excluded'] = True
+        txt = share.format_for_ai(session)
+        assert 'add your own thoughts' in txt
