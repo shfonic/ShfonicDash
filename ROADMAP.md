@@ -10,30 +10,46 @@ already-shipped functionality lives in the app and the changelog, not here.
 
 New readouts and layouts for the live cockpit view:
 
-- **Driver inputs + trace** — throttle/brake bars with a scrolling history of
-  the last ~30 s, plus a steering rotation indicator.
+- **Input trace** — a scrolling history of throttle and brake over the last
+  ~30 s, plus a steering rotation indicator. (Live throttle/brake bars ship on
+  the tile boards.)
 - **Lap comparison chart** — two laps stacked against distance (speed,
   throttle/brake, gear, delta) with corner markers, F1 TV-overlay style.
 - **Weather** — rain intensity, track wetness, and a dry/inter/wet compound hint.
-- **Safety car / VSC delta** — gap to the delta target during an SC or VSC period.
-- **Pit window** — a PIT OPEN / PIT CLOSE indicator driven by fuel and lap count.
-- **Session countdown** — time-remaining readout for timed and endurance races.
-- **Engine temps & warnings** — water/oil temperature bars that flash over threshold.
-- **Car settings** — brake bias, differential, engine map and assist grid.
-- **Flag / race status** — colour-matched banner with flash for yellow and red.
+- **Engine warnings** — water/oil temperatures that flash over threshold. (The
+  temperatures themselves are shown where a game reports them.)
 - **Speed trap** — per-lap peak speed plus a short history for setup comparison.
 - **Mini-sector colouring** — per-mini-sector purple/green/yellow split timing.
 - **Tyre wear trend** — projected laps left on the current set from recent wear.
-- **Rival strip** — gap to P1 and to a chosen target position in practice/quali.
 - **Personal best flash** — full-screen celebration when a new PB lap is set.
+- **A radar tile board** — the GT boards' design includes a race board with a
+  radar of the cars around you; it needs opponent positions from Forza and
+  Project CARS 2, which aren't parsed yet.
+
+Shipped since the last roadmap: the safety-car / VSC screen built around the SC
+delta, a pit-window and stint readout, the session countdown, car settings
+(brake bias, diff, fuel mix, ERS mode — shown big for a moment when changed
+from the wheel), the flag frame and header banner, and qualifying standings
+with the gap to pole.
+
+### Tile dashboards and themes ✅
+
+The 0.158–0.166 milestones added a second family of layouts — outlined tiles
+with big figures — for GT3/GT4/GTE cars, F1, F1 2026 and F2, made the family a
+**theme** chosen per car, and made Tiles the default. Still open:
+
+- **Tile boards for more cars** — Forza Motorsport's other race classes,
+  Project CARS 2's general class and Forza Horizon currently use Cockpit-style
+  or car-specific layouts only.
+- **GT7's tile boards** are untested on a console (GT7 files every car under
+  one class, so they ship as the Tiles theme for all of them).
 
 ### Visual refinement pass ✅ (cockpit retune outstanding)
 
 The 0.105 and 0.108 milestones covered this. Every dashboard was rebuilt around
 cut-cornered regions instead of bordered panels, cars gained their own skins,
 and the same treatment was carried across the menu, summary, debrief, history,
-trophies, profile and settings so the whole app matches. G-force, the top-down
-tyre plan and the position/gap redesign shipped as part of it.
+trophies, profile and settings so the whole app matches.
 
 Still open:
 - **Retune against the real 7" panel.** The glass panes and region outlines were
@@ -46,13 +62,15 @@ Still open:
 ## Track mapping & spatial features
 
 Building on the driver-controlled track recorder (drive the circuit once to
-capture edges, racing line, sectors and pit lane into a reusable map):
+capture edges, racing line, sectors and pit lane into a reusable map). It now
+records **F1 25/26, F1 2017 and Forza Motorsport 2023**, and a map recorded in
+one game can be checked against and adopted by another with a single lap.
+Games with no sector data (Forza) get sector lines marked by tapping as you pass
+each sector board, and their sector times are worked out from them.
 
-- **Track map widget** ✅ — north-up full-circuit overview with a live car dot,
-  shipped in 0.97. Still to come: sector colouring, and the whole field once
-  opponent positions are plotted.
-- **Mini-map widget** ✅ — a zoomed, player-rotated slice of track that always
-  points "up", shipped in 0.97. Nearby cars are still to be drawn on it.
+- **Track map / mini-map** ✅ — shipped in 0.97; the mini-map is now also the
+  time-trial board's "corner ahead". Still to come: sector colouring, and the
+  whole field once opponent positions are plotted.
 - **Broadcast-style race overview** — first cut shipped as the F1 overview view
   (circuit map, mini-map and spotter radar together); the live-timing standings
   panel that reorders as positions change is still to come.
@@ -60,74 +78,75 @@ capture edges, racing line, sectors and pit lane into a reusable map):
   points and corner-exit speed across a stint.
 - **Incident replay markers** — overlay penalties, off-tracks and invalidated
   laps on the map for post-session review.
-- **Car-specific track profiles** — DRS zones, active-aero zones and per-class
-  racing lines recorded as overlays on top of the shared base map.
+- **Zones on the map** — DRS and active-aero zones recorded as overlays on the
+  shared base map (per-class racing lines already ship).
 - **Per-track file layout** — a folder per circuit holding geometry, a
   lightweight index and a preview thumbnail.
-- **Track hosting & sharing** — record on the Pi, edit the map in a browser
-  (offline or live against the Pi), and let the web companion sync labelled
-  tracks over the local network.
-- **Section-aware coaching** — Race Engineer Notes and event summaries that
-  describe *where* by corner name rather than distance ("invalidated at Copse
-  three times"). Journal entries are next to gain named locations.
+- **Section-aware journal** — Race Engineer Notes already describe *where* by
+  corner name ("invalidated at Copse three times"); journal entries are next.
 - **Richer contact context** — capture the other car's relative position at a
   collision so incident notes can describe the *kind* of contact as fact, not
   a guess.
+- **Recording for the rest** — Project CARS 2, Forza Horizon and GT7 still need
+  world position wired into the recorder.
 
-The spotter radar (top-down "where are they" view) is shipped and now placed in
-dashboard views, with the threat colour bleeding in from the edge of the screen
-the car is on so it registers without looking at the radar. Remaining work is a
-text CLEAR / CAR LEFT / CAR RIGHT readout, and support beyond F1 — the radar
-needs opponent world positions, which only F1 currently reports.
+The spotter radar is placed in dashboard views (and is the centre of the race
+board while the steering-wheel display is connected), with the threat colour
+bleeding in from the edge of the screen the car is on. Remaining work is a text
+CLEAR / CAR LEFT / CAR RIGHT readout, and support beyond F1 — the radar needs
+opponent world positions, which only F1 currently reports.
 
 ---
 
 ## Multi-view & UX
 
-Make each session a set of swipeable views rather than cycling through unrelated
-session types:
+Themes now decide which layout each session opens with, per car, including
+which race screen to use; a swipe still reaches every other layout. Still to
+come:
 
-- **View-scoped swipe** — swipe cycles dedicated views (main / map / standings /
-  inputs) within the current session, with page-indicator dots.
+- **Page indicator** — dots showing where you are in the swipe cycle.
 - **Base-class fallback** — a custom dashboard (e.g. the DeLorean) can fall
   through to a standard set of views for its base game.
-- **Touch navigation** — edge taps for previous/next view and a long-press view
-  picker, alongside the existing long-press exit.
-- **Last-used view memory** — restore the view you last used per game / car /
-  session, with a settings toggle.
 - **Font size (Small/Medium/Large)** — a per-screen reflow of menu, summary and
   settings chrome (live gauges stay fixed-layout).
 
 ### System & hardware
 
+- **Steering-wheel display** ✅ — a 1.28" round display on the wheel (gear,
+  speed, revs, pedals, charge or fuel, flags, pit limit, SC delta; tyre and lap
+  pages; session clock in the garage; start a session from the wheel). Still
+  open: a reading of the 2026 boost allowance once the game's flags are
+  confirmed.
 - **Car / garage log** — record every car driven (Forza especially) into a
   browsable garage view, with a community ordinal → name lookup.
 - **Pi health indicator** — a small CPU-temperature / throttling status dot.
 - **Auto-brightness** — adjust the display by time of day or an ambient sensor.
 - **Physical shift-light bar** — an addressable LED strip along the cockpit that
-  mirrors the on-screen shift lights, driven from the Pi's GPIO.
+  mirrors the on-screen shift lights, driven from the Pi's GPIO. (Wheels with
+  their own lights can already turn the on-screen strip off.)
 
 ---
 
 ## More games
 
-- **Project CARS 2** — complete practice-session timing (current lap, best lap,
-  delta), position, and the tyre/lap/sector widgets.
-- **Forza (Horizon & Motorsport)** — verify tyre temps and fuel on real
-  hardware; expose world position for track mapping; grow the car-recognition
-  list so special dashboards (e.g. the DeLorean) switch reliably across titles.
+- **Project CARS 2** — confirm the race-weekend timing path, and how flags and
+  pit mode are packed (both are logged raw until a real capture settles them);
+  add a qualifying leaderboard.
+- **Forza Horizon** — verify tyre temps and fuel on real hardware; track
+  recording; grow the car-recognition list so special dashboards (e.g. the
+  DeLorean) switch reliably across titles.
+- **F1 2017** — promote the beta to verified with race and qualifying drives
+  (Time Trial has been checked on a real drive).
 - **Gran Turismo 7** — promote the beta parser to verified once real captures
   confirm it, and add per-car recognition.
-- **Wider mapping support** — surface world position in PC2 / Forza / GT7 so the
-  track recorder and spatial widgets work beyond F1.
 
 ---
 
 ## Analysis & coaching
 
-- **Time Trial reference lap** — show the game's all-time best immediately
-  (instead of `0:00`), then persist the best-lap profile so a live delta is
-  available from the first corner of the next session.
+- **Time Trial reference lap** — persist the best-lap profile so a live delta is
+  available from the first corner of the next session. (Your best lap at the
+  track from earlier sessions already shows as TO BEAT.)
 - **Lap trace persistence** — save the record-holding laps (personal best plus
   each best sector) per session for later comparison, synced to the web companion.
 - **Focus-driven follow-through** — extend the pick-a-focus → summary → debrief
@@ -137,8 +156,11 @@ session types:
   A setup is a timeline rather than a session-wide constant: brake bias and
   differential are dials you move lap by lap, so the changes are recorded as
   they happen and each lap is credited to the setup it was actually driven on.
-  The conditions half of this — weather and air/track temperature per session —
-  already ships.
+  The conditions half (weather, air/track temperature) and the live brake bias
+  and diff readings already ship.
+- **When to go out (qualifying)** — the garage view shows where the field is
+  and where you stand against the cut; advice on *when* to go out waits until
+  traffic prediction can be shown to be right.
 - **Post-session AI debrief** — an on-device coaching summary that reads the
   session's lap, sector and pace data and calls out weak sectors, pace trends and
   consistency in plain English. Nothing like this exists for console games today.
@@ -187,10 +209,10 @@ and get a driver-profile hub, session browser, records drill-down, detailed
 session view, driven-line-vs-racing-line maps and a zoomable line viewer,
 trophies, journal and a shareable coaching brief, no install required.
 
-As of the 0.95 milestone it also installs as an **offline app**: the same page
-engine runs in the browser under Pyodide, so the whole archive is reviewable with
-the Pi off. A guided QR setup handles device pairing over HTTPS, and two-way sync
-keeps the device current (including propagating sessions deleted on the Pi).
+It also installs as an **offline app**: the same page engine runs in the browser
+under Pyodide, so the whole archive is reviewable with the Pi off. A guided QR
+setup handles device pairing over HTTPS, and sync now sends only what changed
+since last time (including sessions deleted on the Pi).
 
 Remaining threads:
 - A pre-session goal card in the records drill-down.
@@ -200,13 +222,21 @@ Remaining threads:
 
 ## Known limitations / to verify
 
-- **Project CARS 2** — practice-session timing (lap/best/delta), position and
-  several widgets are incomplete; qualifying and race modes are not yet exercised.
-- **Forza (Horizon & Motorsport)** — gear and speed are confirmed, but tyre
-  temps and fuel still need checking on real hardware, and car ordinals differ
-  between titles so special-car recognition can vary.
+- **Project CARS 2** — the race-weekend timing path and the packing of flags and
+  pit mode are unverified; they need a real-session capture.
+- **Forza Horizon** — gear and speed are confirmed; tyre temps and fuel still need
+  checking on real hardware, and car ordinals differ between titles so
+  special-car recognition can vary.
+- **Forza Motorsport** — sends no session type, gaps, flags or invalid-lap flag,
+  so you pick the session type and track limits are not inferred. Sector times
+  need sector lines on a recorded map.
+- **F1 2017** — ships as **beta**; only Time Trial has been checked on a real drive.
+- **F1 2026** — what the game's overtake-boost flags mean exactly (earned vs in
+  use, and for how long), the safety-car delta's sign, and whether the diff
+  updates live when changed from the wheel are logged for confirmation in a real
+  session.
 - **Gran Turismo 7** — ships as **beta**: the parser is built from the
   community-documented protocol and has not yet been confirmed against a real
   console. Current-lap time is estimated rather than read from the game.
-- **Track mapping is F1-first** — world position is currently populated for F1
-  only, so the recorder and spatial widgets need per-game work for the others.
+- **Track mapping** — works for F1 25/26, F1 2017 and Forza Motorsport 2023; the
+  other games need per-game work.
