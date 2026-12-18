@@ -62,7 +62,10 @@ class LapListWidget(Widget):
         self._session = session
 
     def update(self, telemetry) -> None:
-        pass  # all lap accumulation lives in SessionHistory (core.lap_tracker)
+        # All lap accumulation lives in SessionHistory (core.lap_tracker);
+        # only the game is kept, to number the laps as its HUD does.
+        from core.telemetry_model import lap_offset
+        self._lap_offset = lap_offset(getattr(telemetry, "game", "") or "")
 
     def draw(self, surface: pygame.Surface) -> None:
         self._clip(surface)
@@ -107,7 +110,8 @@ class LapListWidget(Widget):
             return DS.PURPLE if abs(val - best) < 0.001 else DS.TEXT
 
         for lap in laps:
-            n = self._row_font.render(str(lap['num']), True, DS.TEXT3)
+            n = self._row_font.render(str(lap['num'] + getattr(self, "_lap_offset", 0)),
+                                      True, DS.TEXT3)
             surface.blit(n, n.get_rect(midtop=(lap_cx, y)))
             if lap.get('compound'):
                 from .tyre_chip import draw_chip

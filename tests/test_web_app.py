@@ -419,3 +419,87 @@ class TestDriverNotes:
         _assert_well_formed(html)
         assert "EXCLUDED" in html
         assert "srow" in html                       # still listed
+
+
+# ── Tracks, grouped by circuit ───────────────────────────────────────────────
+
+class TestTrackGrouping:
+    """Adopting a map for a second game makes two files for one circuit, on
+    purpose — the layouts may differ. The list must not therefore show the
+    same circuit twice distinguished only by a small grey tag."""
+
+    def _tracks(self, tmp_path, *maps):
+        import json
+        for fname, game, track, classes in maps:
+            (tmp_path / fname).write_text(json.dumps({
+                "format_version": 1, "game": game, "track": track,
+                "game_track_length_m": 4323.4, "pit_lane": [[0, 0]],
+                "sections": [{"type": "corner", "name": "T1"}],
+                "lines": {c: {"racing_line": [[0, 0]]} for c in classes},
+            }))
+        return str(tmp_path)
+
+    def test_one_circuit_in_two_games_is_a_single_row(self, tmp_path):
+        d = self._tracks(tmp_path,
+                         ("f1-25_ring.json", "f1_25", "Ring", ["formula1"]),
+                         ("f1-17_ring.json", "f1_17", "Ring", ["formula1_2017"]))
+        html = web_app.render_tracks(d)
+        _assert_well_formed(html)
+        assert html.count(">Ring</div>") == 1
+        assert "/app/tracks/Ring" in html          # through to the split
+        assert "2 maps" in html
+
+    def test_a_circuit_with_one_map_goes_straight_to_the_editor(self, tmp_path):
+        """A sub-page listing one row is a tap that teaches nothing."""
+        d = self._tracks(tmp_path,
+                         ("f1-25_imola.json", "f1_25", "Imola", ["formula1"]))
+        html = web_app.render_tracks(d)
+        assert "/app/track/f1-25_imola.json/map" in html
+        assert "/app/tracks/Imola" not in html
+
+    def test_the_group_page_splits_by_game(self, tmp_path):
+        d = self._tracks(tmp_path,
+                         ("f1-25_ring.json", "f1_25", "Ring", ["formula1", "f2"]),
+                         ("f1-17_ring.json", "f1_17", "Ring", ["formula1_2017"]))
+        html = web_app.render_track_group(d, "Ring")
+        _assert_well_formed(html)
+        assert "/app/track/f1-25_ring.json/map" in html
+        assert "/app/track/f1-17_ring.json/map" in html
+        assert "F1 25" in html and "F1 2017" in html
+        assert "/app/tracks" in html               # a way back
+
+    def test_an_unknown_circuit_returns_nothing_to_render(self, tmp_path):
+        d = self._tracks(tmp_path,
+                         ("f1-25_ring.json", "f1_25", "Ring", ["formula1"]))
+        assert web_app.render_track_group(d, "Nowhere") is None
+        assert web_app.render_track_group(d, "") is None
+
+    def test_circuits_with_awkward_names_round_trip(self, tmp_path):
+        """Circuit names carry spaces, and 'Red Bull Ring' must survive being
+        put in a URL and taken out again."""
+        from urllib.parse import quote, unquote
+        d = self._tracks(tmp_path,
+                         ("a.json", "f1_25", "Red Bull Ring", ["formula1"]),
+                         ("b.json", "f1_17", "Red Bull Ring", ["formula1_2017"]))
+        html = web_app.render_tracks(d)
+        assert "/app/tracks/" + quote("Red Bull Ring", safe="") in html
+        assert web_app.render_track_group(
+            d, unquote(quote("Red Bull Ring", safe=""))) is not None
+
+    def test_an_unreadable_map_is_skipped(self, tmp_path):
+        (tmp_path / "broken.json").write_text("{not json")
+        d = self._tracks(tmp_path,
+                         ("f1-25_ring.json", "f1_25", "Ring", ["formula1"]))
+        html = web_app.render_tracks(d)
+        _assert_well_formed(html)
+        assert ">Ring</div>" in html
+
+    def test_both_routers_know_the_group_route(self):
+        """core/webapp_pwa.py mirrors the Pi's routing — a page added to one
+        and not the other works over the LAN and 404s offline."""
+        import os
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        for mod in ("log_server.py", "webapp_pwa.py"):
+            src = open(os.path.join(root, "src", "core", mod)).read()
+            assert "/app/tracks/" in src, mod
+            assert "render_track_group" in src, mod

@@ -22,19 +22,29 @@ Design notes
   pit-lane frames (``in_pits``) are skipped (the pit lane sits ~20 m off the
   racing line and would alias into the pit-straight stations).
 
+* **A source with no lap distance** (Forza) is placed along the lap by
+  projecting the car onto the racing line itself: the station is the foot's
+  share of the line's arc length, scaled to the map's length. The search runs
+  over the segments near the last frame's (``core.geometry.LineLocator``) so a circuit
+  that crosses itself cannot hop the car to the other leg, falling back to the
+  whole line after a gap or when the window has lost the car. A lap starts
+  afresh on ``LineCrossed`` as well (Forza's clock restarting at the line
+  after a run-up), so the run-up is not mixed into the first lap.
+
 Offsets are stored as integer **decimetres** (metres × 10) — the unit written to
 the CSV — bounded to a sane range so a projection glitch can't emit a wild value.
 """
 
 import bisect
 
-from core.geometry import signed_offset
-from core.lap_tracker import LapCompleted, Restart, Rewind
+from core.geometry import LineLocator, side_of, signed_offset
+from core.lap_tracker import LapCompleted, LineCrossed, Restart, Rewind
 from core.telemetry_model import TelemetryData
 
 # Clamp a single station's offset to ±200 m in decimetres — beyond this the
 # projection has gone wrong (wrong lap, teleport) and the value is meaningless.
 _MAX_OFFSET_DM = 2000
+
 
 
 def _resample_offsets(samples: list, n: int, length: float) -> list:
@@ -82,6 +92,10 @@ class LineTracker:
         self._n = n_stations or len(self._line)
         self._buf: list = []          # (station_m, offset_m) for the in-progress lap
         self._completed: dict = {}    # lap_num -> [offset decimetres]
+        # Whether the source has ever reported a lap distance. Until it does,
+        # frames are placed by projection onto the line (see module notes).
+        self._src_has_dist = False
+        self._locator = LineLocator(self._line)
 
     @property
     def active(self) -> bool:
@@ -103,8 +117,19 @@ class LineTracker:
                 if profile is not None:
                     self._completed[ev.num] = profile
                 self._buf = []
+            elif isinstance(ev, LineCrossed):
+                # The car is at the start/finish line, which is where the
+                # recorded line begins: search from there, not the whole line
+                # (a first search of everything can land on a crossover's
+                # other leg and follow it). A completed lap needs nothing —
+                # the window already wraps from the line's end to its start.
+                self._buf = []
+                self._locator.hint = 0
             elif isinstance(ev, (Rewind, Restart)):
                 self._buf = []
+                self._locator.hint = None    # landed somewhere unknown
+        if data.lap_distance != 0.0:
+            self._src_has_dist = True
         # Skip pit-lane frames: the pit lane runs parallel to the pit straight
         # at the same lap distance, so a car in the pits sits ~20 m off the
         # racing line. Buffering those frames aliases the on-track and pit-lane
@@ -112,9 +137,21 @@ class LineTracker:
         # the reconstructed line on out-/in-laps (practice & qualifying). The
         # track recorder and session logger exclude pit frames for the same
         # reason; the resampler bridges straight across the un-driven S/F gap.
-        if data.pos_valid and data.lap_distance >= 0.0 and not data.in_pits:
+        if not data.pos_valid or data.in_pits:
+            self._locator.hint = None
+            return
+        if not self._src_has_dist:
+            self._buf.append(self._place((data.pos_x, data.pos_z)))
+        elif data.lap_distance >= 0.0:
             off = signed_offset((data.pos_x, data.pos_z), self._line)
             self._buf.append((data.lap_distance, off))
+
+    def _place(self, pt: tuple) -> tuple:
+        """``(station_m, offset_m)`` for a frame with no lap distance, by
+        projection onto the racing line near the previous frame's segment."""
+        i, t, foot, d = self._locator.locate(pt)
+        station = self._locator.arc_fraction(i, t) * self._length
+        return station, d * side_of(pt, foot, self._line, i)
 
     def take(self, lap_num: int):
         """The finalised offset profile (decimetres per station) for ``lap_num``,
@@ -124,3 +161,4 @@ class LineTracker:
     def reset(self) -> None:
         self._buf = []
         self._completed = {}
+        self._locator.hint = None

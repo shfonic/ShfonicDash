@@ -239,3 +239,166 @@ def test_the_banner_text_is_readable_on_its_own_colour():
     from dashboard.widgets.flag import _text_on
     assert _text_on((255, 179, 0))[0] < 60      # near-black on amber
     assert _text_on((255, 59, 48))[0] > 200     # white on red
+
+
+# ------------------------------------------- the rim mirrors the same flag
+
+def test_the_manager_publishes_the_flag_it_drew():
+    """The rim shows the flag the cockpit screen is showing, by reading the
+    verdict rather than asking for a second one.
+
+    `FlagAlert.update()` is a state machine that owns the "green is waved,
+    not held" timer. A second caller would advance it twice a frame, so the
+    wheel and the screen would disagree about when racing resumed and the
+    green hold would be half as long as it looks.
+    """
+    import pygame
+    from core.dashboard_manager import DashboardManager
+
+    m = DashboardManager.__new__(DashboardManager)       # no config loading
+    calls = []
+
+    class _Spy:
+        def update(self, flag, sc, ticks):
+            calls.append((flag, sc))
+            return "yellow"
+
+    m._flag_alert = _Spy()
+    m._flag, m._safety_car, m._flag_now = "yellow", "", ""
+
+    # Stand in for the one line of render() that settles it.
+    m._flag_now = m._flag_alert.update(m._flag, m._safety_car, 0)
+
+    assert m.active_flag == "yellow"
+    m.active_flag, m.active_flag        # reading is free
+    assert len(calls) == 1, "active_flag must not advance the state machine"
+
+
+
+# ── SC / VSC takeover ────────────────────────────────────────────────────────
+
+from dashboard.widgets import design_system as DS
+from dashboard.widgets.sc_overlay import (FOOT_H, TOP_H, draw_sc_overlay,
+                                          race_cells, sc_delta_reading)
+
+
+@pytest.mark.parametrize("delta,text,within", [
+    (1.26, "+1.3", True),
+    (0.0, "+0.0", True),
+    (-0.04, "+0.0", True),     # shows 0.0, so it must not read red
+    (-0.06, "-0.1", False),
+    (-1.5, "-1.5", False),
+])
+def test_sc_delta_reading(delta, text, within):
+    value, word, ok = sc_delta_reading(delta)
+    assert value == text
+    assert ok is within
+    assert word == ("IN DELTA" if within else "TOO FAST")
+
+
+def test_race_cells_say_unknown_rather_than_zero():
+    cells = dict(race_cells(0, 0, 0, 0, 0.0, 0.0))
+    assert cells["POSITION"] == "--"
+    assert cells["LAP"] == "--"
+    assert cells["GAP AHEAD"] == "--"
+
+
+def test_race_cells_known_values():
+    cells = dict(race_cells(5, 20, 12, 30, 1.234, 80.0))
+    assert cells["POSITION"] == "P5/20"
+    assert cells["LAP"] == "12/30"
+    assert cells["GAP AHEAD"] == "+1.2"
+    assert dict(race_cells(1, 20, 12, 30, 0.0, 80.0))["GAP AHEAD"] == "LEADER"
+
+
+def _colour_present(surf, rect, pred):
+    return any(pred(surf.get_at((x, y))[:3])
+               for x in range(rect[0], rect[0] + rect[2], 3)
+               for y in range(rect[1], rect[1] + rect[3], 3))
+
+
+_RED = lambda px: px[0] > 200 and px[1] < 120 and px[2] < 120
+_GREEN = lambda px: px[1] > 180 and px[0] < 120
+
+
+def test_too_fast_reads_red_and_within_reads_green():
+    cells = race_cells(5, 20, 12, 30, 1.0, 80.0)
+    slow, fast = _blank(), _blank()
+    draw_sc_overlay(slow, "sc", 1.2, "deployed", cells)
+    draw_sc_overlay(fast, "sc", -0.9, "deployed", cells)
+    delta_area = (180, TOP_H + 12, 340, 300)
+    assert _colour_present(slow, delta_area, _GREEN)
+    assert not _colour_present(slow, delta_area, _RED)
+    assert _colour_present(fast, delta_area, _RED)
+
+
+def test_the_ending_warning_lights_the_foot_green():
+    surf = _blank()
+    draw_sc_overlay(surf, "vsc", 1.0, "ending", [], ticks_ms=0)
+    assert _GREEN(surf.get_at((10, 480 - FOOT_H // 2))[:3])
+    calm = _blank()
+    draw_sc_overlay(calm, "vsc", 1.0, "deployed", [], ticks_ms=0)
+    assert not _GREEN(calm.get_at((10, 480 - FOOT_H // 2))[:3])
+
+
+def test_only_sc_and_vsc_take_over():
+    assert not draw_sc_overlay(_blank(), "yellow", 1.0, "deployed", [])
+
+
+def _sc_manager(**kw):
+    mgr = DashboardManager(800, 480)
+    mgr.update(TelemetryData(session_type="race", car_class="formula1",
+                             position=5, total_cars=20, lap_number=12,
+                             **kw))
+    return mgr
+
+
+def test_the_manager_takes_over_under_a_safety_car():
+    mgr = _sc_manager(safety_car="vsc", safety_car_delta=-0.9,
+                      safety_car_phase="deployed")
+    assert mgr.sc_takeover
+    surf = _blank()
+    mgr.render(surf)
+    assert _colour_present(surf, (180, TOP_H + 12, 340, 300), _RED)
+    # The amber top band is the overlay's own; the flag banner is off, so the
+    # bottom belongs to the overlay's message rather than "VIRTUAL SC".
+    assert surf.get_at((400, TOP_H // 2))[:3] != (0, 0, 0)
+
+
+@pytest.mark.parametrize("kw", [
+    dict(safety_car="sc", safety_car_phase="formation"),
+    dict(safety_car="sc", game_paused=True),
+    dict(flag="yellow"),
+])
+def test_no_takeover_for_formation_pause_or_a_plain_flag(kw):
+    assert not _sc_manager(**kw).sc_takeover
+
+
+def test_flag_edge_can_drop_its_banner():
+    surf = _blank()
+    draw_flag_edge(surf, "sc", ticks_ms=0, banner=False)
+    assert surf.get_at((400, 480 - BANNER_H + 2))[:3] == (0, 0, 0)
+
+
+def test_mock_safety_car_cycles_and_warns_before_it_ends():
+    from telemetry.mock import mock_safety_car
+    assert mock_safety_car("sc", 2.0) == ("", None, "")
+    deltas = [mock_safety_car("sc", 10.0 + t / 2)[1] for t in range(0, 24)]
+    assert max(deltas) > 0 and min(deltas) < 0
+    assert mock_safety_car("sc", 15.0)[2] == "deployed"
+    assert mock_safety_car("sc", 45.0)[2] == "ending"
+
+
+def _gear_panel_drawn(mgr):
+    surf = _blank()
+    mgr.render(surf)
+    # x=174 is the gap between the gear and delta panels when the gear is
+    # drawn, and inside the (wider) delta panel when it is not.
+    return surf.get_at((174, 380))[:3] == tuple(DS.BG)
+
+
+def test_gear_shows_unless_the_rim_has_it():
+    mgr = _sc_manager(safety_car="sc", safety_car_delta=1.0, gear="4")
+    assert _gear_panel_drawn(mgr)
+    mgr._rim_layouts = True
+    assert not _gear_panel_drawn(mgr)

@@ -781,7 +781,7 @@ class TestEventTimeAndReliability:
 
 
 # ---------------------------------------------------------------------------
-# Lap classification — out / in / sc / start / cooldown
+# Lap classification — out / in / sc / start / cooldown / slow
 # ---------------------------------------------------------------------------
 
 class TestClassifyLaps:
@@ -856,6 +856,20 @@ class TestClassifyLaps:
             'S,game,f1_25', 'S,session_type,qualifying', LAP_HEADER,
             _lap(1, 90.0), _lap(2, 110.0), _lap(3, 88.0)))
         assert classify_laps(session) == {2: 'cooldown'}
+
+    def test_hotlap_slow_lap_is_a_mistake_not_a_cooldown(self):
+        # A time trial has nothing to cool down for — no tyre wear, no fuel
+        # to save, full ERS every lap. A slow lap between two push laps is a
+        # mistake, spin or run-off the game did not invalidate: still not a
+        # push lap, but never to be excused as deliberate.
+        rows = ('S,game,f1_25', 'S,session_type,hotlap', LAP_HEADER,
+                _lap(1, 90.0), _lap(2, 110.0), _lap(3, 88.0))
+        assert classify_laps(parse(_typed_csv(*rows))) == {2: 'slow'}
+        # Detection itself is unchanged, so the consistency maths that call
+        # cooldown_laps() directly still drop lap 2 — only the label differs.
+        from sessionlog.parser import cooldown_laps
+        assert cooldown_laps([(1, 90.0), (2, 110.0), (3, 88.0)],
+                             'hotlap') == {2}
 
     def test_no_events_race_free_session_is_all_representative(self):
         session = parse(_typed_csv(

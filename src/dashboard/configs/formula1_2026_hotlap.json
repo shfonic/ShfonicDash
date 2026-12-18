@@ -1,5 +1,6 @@
 {
-    "name": "F1 2026 Hotlap",
+    "name": "Cockpit · Hotlap",
+    "description": "Delta and rev arc, sector times and your lap list",
     "skin": "hero",
     "groups": [
         {
@@ -116,22 +117,15 @@
             "x": 564,
             "y": 112,
             "width": 236,
-            "height": 62,
+            "height": 78,
             "segments": 20
-        },
-        {
-            "type": "DRSWidget",
-            "x": 564,
-            "y": 180,
-            "width": 236,
-            "height": 54
         },
         {
             "type": "AeroWidget",
             "x": 564,
-            "y": 240,
+            "y": 196,
             "width": 236,
-            "height": 54
+            "height": 98
         },
         {
             "type": "SectorTimesWidget",

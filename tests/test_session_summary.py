@@ -361,3 +361,208 @@ class TestAwardBanner:
             [{"name": "Winner", "kind": "repeat", "count": 3, "tier": None},
              {"name": "Podium", "kind": "repeat", "count": 4, "tier": None}]
         ) == "WINNER ×3  (+1 MORE)"
+
+
+class TestEndSessionButton:
+    """The pause card's END SESSION button (allow_end=True).
+
+    Two taps, like the history browser's DELETE: the whole card is a
+    dismiss target, so one stray tap near the corner must not end a stint.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _pygame(self):
+        pygame.init()
+        from dashboard.widgets import fonts
+        fonts.clear_cache()
+        yield
+        pygame.quit()
+
+    @pytest.fixture
+    def summary(self, tmp_path):
+        path = _write(tmp_path, 'session_20260707_1000_practice.csv',
+                      _session_csv([91.2, 90.5, 90.9, 91.4]))
+        return build_summary(path)
+
+    def test_hidden_by_default(self, summary):
+        view = SessionSummaryView(summary)
+        centre = view._end_rect().center
+        assert view.tap(centre) is True          # just a dismiss tap
+        assert view.end_requested is False
+
+    def test_two_taps_request_the_end(self, summary):
+        view = SessionSummaryView(summary, allow_end=True)
+        centre = view._end_rect().center
+        assert view.tap(centre) is False         # armed — card stays up
+        assert view.end_requested is False
+        assert view.tap(centre) is True
+        assert view.end_requested is True
+
+    def test_a_missed_confirm_cancels_rather_than_dismisses(self, summary):
+        """The confirming tap is the one likeliest to land a few pixels off;
+        a miss used to drop the driver onto the paused dashboard."""
+        view = SessionSummaryView(summary, allow_end=True)
+        assert view.tap(view._end_rect().center) is False    # armed
+        rect = view._end_rect()
+        assert view.tap((rect.centerx, rect.bottom + 4)) is False  # just off
+        assert view.end_requested is False
+        assert view._end_armed is False          # cancelled, card still up
+        assert view.tap((400, 300)) is True      # a plain tap dismisses again
+
+    def test_rearming_starts_from_scratch(self, summary):
+        view = SessionSummaryView(summary, allow_end=True)
+        view.tap(view._end_rect().center)
+        view.tap((400, 300))                     # cancel
+        assert view.tap(view._end_rect().center) is False
+        assert view.end_requested is False
+
+    def test_button_is_inside_the_card(self, summary):
+        rect = SessionSummaryView(summary, allow_end=True)._end_rect()
+        assert rect.right <= 800 and rect.top >= 0
+        assert rect.height >= 30                 # a cockpit touch target
+
+    def test_renders_both_states(self, summary):
+        view = SessionSummaryView(summary, allow_end=True)
+        surface = pygame.Surface((800, 480))
+        view.render(surface)
+        view.tap(view._end_rect().center)        # armed
+        view.render(surface)                     # must not raise
+
+
+def _race_csv(times, positions=None, grid=True, standings=True,
+              driver='PIASTRI'):
+    """A race CSV with an optional grid (G rows) and classification (R rows)."""
+    rows = [
+        'S,version,1',
+        'S,started_at,2026-09-19T19:30:00',
+        'S,game,f1_25',
+        'S,session_type,race',
+        'S,car_class,formula1',
+        'S,car_name,McLaren',
+        f'S,driver_name,{driver}',
+        'S,track,Silverstone',
+    ]
+    if grid:
+        rows += ['GH,position,race_num,name',
+                 'G,1,1,VERSTAPPEN', 'G,2,16,LECLERC', 'G,3,81,PIASTRI']
+    rows.append(LAP_HEADER)
+    for i, t in enumerate(times, start=1):
+        pos = positions[i - 1] if positions else ''
+        s1, s2, s3 = round(t * 0.31, 3), round(t * 0.33, 3), round(t * 0.36, 3)
+        rows.append(f'L,{i},{t},{s1},{s2},{s3},,,,,,,,{pos},,0,0')
+    if standings:
+        rows += ['RH,position,race_num,name,best_lap,race_time',
+                 'R,1,1,VERSTAPPEN,90.100,1852.441',
+                 'R,2,81,PIASTRI,90.512,1856.882',
+                 'R,3,16,LECLERC,90.900,1861.204']
+    return '\n'.join(rows) + '\n'
+
+
+class TestRaceResult:
+    """The classification a race summary leads with (build_summary["result"])."""
+
+    def _result(self, tmp_path, **kw):
+        path = _write(tmp_path, 'session_20260919_1930_race.csv',
+                      _race_csv([91.2, 90.512, 90.9, 91.4], **kw))
+        return build_summary(path)["result"]
+
+    def test_position_grid_and_field_from_the_classification(self, tmp_path):
+        r = self._result(tmp_path)
+        assert r["position"] == 2
+        assert r["start_position"] == 3
+        assert r["places"] == 1          # P3 on the grid → P2 at the flag
+        assert r["field"] == 3
+        assert r["race_time"] == pytest.approx(1856.882)
+
+    def test_no_grid_means_no_places(self, tmp_path):
+        r = self._result(tmp_path, grid=False)
+        assert r["position"] == 2 and r["start_position"] is None
+        assert r["places"] is None
+
+    def test_falls_back_to_the_last_lap_position(self, tmp_path):
+        # ACC imports and files cut short carry no R rows.
+        r = self._result(tmp_path, standings=False, positions=[8, 7, 6, 4])
+        assert r["position"] == 4
+        assert r["field"] == 0 and r["race_time"] is None
+
+    def test_unclassified_race_has_no_result(self, tmp_path):
+        assert self._result(tmp_path, standings=False) is None
+
+    def test_practice_has_no_result(self, tmp_path):
+        path = _write(tmp_path, 'session_20260707_1000_practice.csv',
+                      _session_csv([91.2, 90.5, 90.9]))
+        assert build_summary(path)["result"] is None
+
+
+class TestStatTiles:
+    """A race is read on its result; every other session on its lap times."""
+
+    @pytest.fixture(autouse=True)
+    def _pygame(self):
+        pygame.init()
+        from dashboard.widgets import fonts
+        fonts.clear_cache()
+        yield
+        pygame.quit()
+
+    def _labels(self, summary):
+        return [t[0] for t in SessionSummaryView(summary)._stat_tiles()]
+
+    def test_lap_session_keeps_the_lap_times(self, tmp_path):
+        path = _write(tmp_path, 'session_20260707_1000_practice.csv',
+                      _session_csv([91.2, 90.5, 90.9, 91.4]))
+        assert self._labels(build_summary(path)) == [
+            "FASTEST", "THEORETICAL", "AVG CLEAN", "CONSISTENCY"]
+
+    def test_classified_race_leads_with_the_result(self, tmp_path):
+        path = _write(tmp_path, 'session_20260919_1930_race.csv',
+                      _race_csv([91.2, 90.512, 90.9, 91.4]))
+        summary = build_summary(path)
+        labels = self._labels(summary)
+        assert labels == ["POSITION", "FROM P3", "RACE TIME", "FASTEST"]
+        values = {t[0]: t[1] for t in SessionSummaryView(summary)._stat_tiles()}
+        assert values["POSITION"] == "P2/3"
+        assert values["FROM P3"] == "+1"
+
+    def test_a_thin_classification_is_backfilled_to_four(self, tmp_path):
+        path = _write(tmp_path, 'session_20260919_1930_race.csv',
+                      _race_csv([91.2, 90.512, 90.9], standings=False,
+                                positions=[8, 7, 6]))
+        labels = self._labels(build_summary(path))
+        assert labels[0] == "POSITION"
+        assert len(labels) == 4          # never a short row of tiles
+
+    def test_places_lost_and_held(self, tmp_path):
+        path = _write(tmp_path, 'session_20260919_1930_race.csv',
+                      _race_csv([91.2, 90.512, 90.9, 91.4]))
+        summary = build_summary(path)
+        summary["result"]["places"] = -2
+        assert SessionSummaryView(summary)._stat_tiles()[1][1] == "-2"
+        summary["result"]["places"] = 0
+        assert SessionSummaryView(summary)._stat_tiles()[1][1] == "HELD"
+
+    def test_race_time_drops_the_milliseconds(self):
+        from core.session_summary import _fmt_race_time
+        assert _fmt_race_time(1871.93) == "31:11.9"
+        assert _fmt_race_time(3731.0) == "1:02:11"
+
+    def test_tiles_fit_their_column(self, tmp_path):
+        """Four tiles share the width beside the grade panel — a value that
+        overflows collides with its neighbour."""
+        from dashboard.widgets.fonts import load_ui
+        path = _write(tmp_path, 'session_20260919_1930_race.csv',
+                      _race_csv([91.2, 90.512, 90.9, 91.4]))
+        view = SessionSummaryView(build_summary(path))
+        tile_w = (800 - 28 * 2 - 258 - 12 * 4) // 4
+        f_stat, f_label = load_ui(24), load_ui(12)
+        for label, value, _c in view._stat_tiles():
+            assert f_stat.size(value)[0] <= tile_w - 20, value
+            assert f_label.size(label)[0] <= tile_w - 20, label
+
+    def test_race_card_renders(self, tmp_path):
+        path = _write(tmp_path, 'session_20260919_1930_race.csv',
+                      _race_csv([91.2, 90.512, 90.9, 91.4]))
+        surface = pygame.Surface((800, 480))
+        SessionSummaryView(build_summary(path), caption="RACE RESULT",
+                           allow_end=True,
+                           dismiss_hint="TAP TO CONTINUE").render(surface)

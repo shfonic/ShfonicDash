@@ -132,7 +132,8 @@ class DeLoreanDashboard(Dashboard):
         cell_h  = (total_h - self._ROW_GAP) // 2
 
         pos_val = str(d.position)   if d.position   > 0 else "--"
-        lap_val = str(d.lap_number) if d.lap_number > 0 else "--"
+        from core.telemetry_model import shown_lap
+        lap_val = str(shown_lap(d)) if shown_lap(d) > 0 else "--"
 
         y1 = self._TITLE_H
         y2 = y1 + cell_h + self._ROW_GAP
@@ -384,7 +385,11 @@ class DeLoreanDashboard(Dashboard):
             self._draw_window(surface, win_rect, radius=3)
             if temp > 0:
                 pygame.draw.rect(surface, col, win_rect, 1, border_radius=3)
-                ts = self._font_tyre.render(str(int(temp)), True, col)
+                # Colour from °C (_tyre_color's thresholds); the number in
+                # the driver's unit.
+                from dashboard.widgets import units
+                ts = self._font_tyre.render(str(int(round(units.convert_temp(temp)))),
+                                            True, col)
             else:
                 ts = self._font_tyre.render("--", True, _TXT_MID)
             surface.blit(ts, ts.get_rect(center=win_rect.center))

@@ -29,10 +29,11 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
 
+from core.geometry import LineLocator
 from core.geometry import project_to_line as _project_to_line
 from core.geometry import pt_dist as _pt_dist
 from core.lap_tracker import LapTracker, Restart, Rewind
-from sessionlog import trackmap
+from sessionlog import track_match, trackmap
 from core.telemetry_model import TelemetryData
 
 
@@ -59,6 +60,7 @@ class Phase(str, Enum):
     RIGHT = "right_edge"
     RACING = "racing_line"
     PIT = "pit_lane"         # optional extra pass, entered from the DONE screen
+    SECTORS = "sectors"      # optional: the driver marks the sector lines
     DONE = "done"
 
 
@@ -76,6 +78,7 @@ _PHASE_LABEL = {
     Phase.RIGHT: "RIGHT EDGE",
     Phase.RACING: "RACING LINE",
     Phase.PIT: "PIT LANE",
+    Phase.SECTORS: "SECTOR LINES",
     Phase.DONE: "DONE",
 }
 
@@ -118,6 +121,27 @@ _PIT_SPUR_ANGLE = 135.0
 # into the box doesn't bulge off the through-lane.
 _PIT_BOX_SPEED = 20.0
 _PIT_BOX_RADIUS = 22.0
+
+# Games that report no pit-lane flag (``in_pits``) at all. The pit pass is
+# bounded by that flag, so for these it could never start — the DONE screen
+# offers no pit lane rather than a button that waits forever.
+_NO_PIT_FLAG_GAMES = frozenset({"fm", "fh6"})
+
+# Sources with no lap distance (Forza) get one from the recorder's own
+# odometer: metres driven since the lap began, summed from position steps. A
+# single step longer than this is a teleport (reset, rewind), not driving, and
+# is not added — the lap is re-armed by the rewind handling anyway.
+_ODO_MAX_STEP_M = 60.0
+
+# A hand-marked sector line this close to S/F or to another line is a
+# mis-tap — the map editor refuses the same (SECTOR_MIN_GAP_M there).
+_SECTOR_GAP_M = 50.0
+
+# Games whose telemetry has no sector field. Only these are offered sector
+# lines marked by hand: where the game reports its sectors (F1, PC2) the
+# recorder takes the lines from it while the edges and line are driven, and
+# a hand-placed line would only compete with the game's own.
+_NO_SECTOR_GAMES = {"fm", "fh6", "gt7"}
 
 
 # ── Geometry helpers (pure) ──────────────────────────────────────────────────
@@ -242,6 +266,7 @@ class TrackMap:
     # ── Shared circuit geometry (one per track, class-independent) ──
     game: str = ""
     track: str = ""
+    layout: str = ""                   # the layout alone ("Club") where `track` names one; else ""
     game_track_length_m: float = 0.0   # from the game (m_trackLength), for a sanity check
     notes: str = ""                    # free-text track notes (e.g. "missing F2 line")
     orientation: float = 0.0           # display rotation (deg) for top-down maps; cosmetic, world coords untouched
@@ -283,6 +308,7 @@ class TrackMap:
             "format_version": FORMAT_VERSION,
             "game": self.game,
             "track": self.track,
+            "layout": self.layout,
             "game_track_length_m": round(self.game_track_length_m, 1),
             "notes": self.notes,
             "orientation": round(self.orientation, 2),
@@ -305,6 +331,7 @@ class TrackMap:
         return cls(
             game=d.get("game", ""),
             track=d.get("track", ""),
+            layout=d.get("layout", "") or "",
             game_track_length_m=d.get("game_track_length_m", 0.0),
             notes=d.get("notes", "") or "",
             orientation=float(d.get("orientation") or 0.0),
@@ -350,6 +377,12 @@ class TrackRecorder:
         self._attempts: list = []         # list of resampled racing-line laps
         self._racing_line: list = []      # averaged, once finished — the CURRENT class
         self._sectors: list = []          # boundary marks kept for the map
+        # Marking sector lines by hand (start_sector_marks): for a game with
+        # no sector field, the driver taps MARK as they pass each sector
+        # board. Raw (x, z) of each tap; snapped onto the map on accept.
+        self._sector_mode = False
+        self._sector_taps: list = []
+        self._last_pos = None             # (x, z) of the latest valid frame
         self._sections: list = []         # labelled corners/straights (carried, never recorded here)
         # All car classes' line entries from a loaded map, preserved on save so
         # re-driving one class never disturbs another (and keeps each class's
@@ -375,11 +408,21 @@ class TrackRecorder:
         # Meta captured from telemetry
         self._game = ""
         self._track = ""
+        self._layout = ""
+        # Lap distance for sources that report none — see _ODO_MAX_STEP_M.
+        self._src_has_dist = False
+        self._odo = 0.0
+        self._odo_prev = None
         self._car_class = ""
         self._track_len = 0.0
         self._pos_ever_valid = False   # have we ever received world position?
         self._prev_lap_num = None      # for raw S/F-crossing detection
         self._prev_dist = None         # lap_distance, for run-up S/F crossing
+        self._prev_lap_time = None     # lap clock, for Forza's run-up S/F crossing
+        # Trying a map recorded for another game — see start_trial().
+        self._trial_map = None
+        self._trial_result = None
+        self._trial_line: list = []
 
     # ── Feed ──────────────────────────────────────────────────────────────
 
@@ -389,15 +432,21 @@ class TrackRecorder:
         notes: list = []
         if data.track:
             self._track = data.track
+            self._layout = data.track_layout
+        if data.lap_distance != 0.0:
+            self._src_has_dist = True
         if data.game:
             self._game = data.game
         if data.car_class:
             self._car_class = data.car_class
         if data.pos_valid:
             self._pos_ever_valid = True
+            self._last_pos = (data.pos_x, data.pos_z)
 
         events = self._lap.update(data)
 
+        if self._sector_mode:
+            return notes            # marked by tap, not by lap crossings
         if self._pit_mode:
             return self._update_pit(data)
         if self._state == State.DONE:
@@ -427,9 +476,21 @@ class TrackRecorder:
                       and data.lap_number > self._prev_lap_num)
         ran_up = (self._prev_dist is not None
                   and self._prev_dist < 0.0 <= data.lap_distance)
-        crossed = lap_ticked or ran_up
+        #   - for a source with no lap distance (Forza), the lap clock
+        #     falling back to ~0 on an unchanged lap number with no rewind or
+        #     restart reported: Forza's run-up ends at the line that way.
+        #     LapTracker has already ruled out a flashback (the car moved on).
+        clock_reset = (not self._src_has_dist
+                       and self._prev_lap_time is not None
+                       and data.lap_number == self._prev_lap_num
+                       and self._prev_lap_time >= 1.0
+                       and data.lap_time < 0.5
+                       and not any(isinstance(ev, (Rewind, Restart))
+                                   for ev in events))
+        crossed = lap_ticked or ran_up or clock_reset
         self._prev_lap_num = data.lap_number
         self._prev_dist = data.lap_distance
+        self._prev_lap_time = data.lap_time
 
         if crossed:
             self._sf = {"pos": [round(data.pos_x, 2), round(data.pos_z, 2)],
@@ -449,14 +510,29 @@ class TrackRecorder:
     def _capture(self, data: TelemetryData) -> None:
         if data.in_pits:
             return  # pit lane / garage teleport — never part of the track line
-        self._raw.append((data.pos_x, data.pos_z, data.lap_distance))
+        dist = data.lap_distance if self._src_has_dist else self._odometer(data)
+        self._raw.append((data.pos_x, data.pos_z, dist))
         if data.sector != self._prev_sector:
             self._sector_marks.append({
                 "index": int(data.sector),
                 "pos": [round(data.pos_x, 2), round(data.pos_z, 2)],
-                "lap_dist_m": round(data.lap_distance, 1),
+                "lap_dist_m": round(dist, 1),
             })
             self._prev_sector = data.sector
+
+    def _odometer(self, data: TelemetryData) -> float:
+        """Metres driven since the lap began, for a source with no lap
+        distance. The resampler only needs distance to rise with progress
+        round the lap; arc length from position does that, and on the same
+        scale as a game's own figure."""
+        here = (data.pos_x, data.pos_z)
+        if self._odo_prev is not None:
+            step = math.hypot(here[0] - self._odo_prev[0],
+                              here[1] - self._odo_prev[1])
+            if step <= _ODO_MAX_STEP_M:
+                self._odo += step
+        self._odo_prev = here
+        return self._odo
 
     def _update_pit(self, data: TelemetryData) -> list:
         """Pit-lane capture. A driven pit trip runs entry road -> pit lane ->
@@ -613,6 +689,8 @@ class TrackRecorder:
         self._raw = []
         self._sector_marks = []
         self._prev_sector = data.sector
+        self._odo = 0.0
+        self._odo_prev = None
 
     def _begin_arming(self) -> None:
         # Idle again — the driver repositions, then presses START. Recording only
@@ -625,12 +703,87 @@ class TrackRecorder:
     def _finish_lap(self) -> None:
         self._state = State.REVIEW
         self._track_len = max(self._track_len, self._raw[-1][2] if self._raw else 0.0)
+        if self._trial_map is not None:
+            # Resample first: the raw capture is one point per frame, and
+            # comparing ~5000 of them against a 400-point line is 2M segment
+            # tests — seconds of stall on a Pi 3, mid-render. Resampled it is
+            # 400 against 400, and it also puts both lines on the same distance
+            # grid, which is what makes the comparison like-for-like.
+            self._trial_line = _resample_line(self._raw)
+            self._trial_result = track_match.compare(
+                self._trial_line, self._trial_map.to_dict(), self._car_class)
+
+    # ── Trying a map recorded for another game ────────────────────────────
+
+    def start_trial(self, tmap: "TrackMap") -> None:
+        """Drive one lap against `tmap` and find out whether it fits here.
+
+        A trial lap is captured exactly like any other — arm, cross the line,
+        drive round, cross again — because it *is* the same thing. All that
+        differs is what REVIEW means: instead of accepting the lap into a
+        phase, the lap is scored against the map and the driver is told whether
+        the layout agrees. Nothing is written until they say so.
+        """
+        self._trial_map = tmap
+        self._trial_result = None
+        self._trial_line = []
+        self._state = State.ARMING
+        self._raw = []
+        self._sector_marks = []
+
+    @property
+    def is_trial(self) -> bool:
+        return self._trial_map is not None
+
+    @property
+    def trial_map(self):
+        return self._trial_map
+
+    @property
+    def trial_line(self) -> list:
+        """The lap just driven, resampled — for drawing over the stored map."""
+        return self._trial_line
+
+    @property
+    def trial_result(self) -> dict:
+        """`track_match.compare` output once a trial lap is complete, else None."""
+        return self._trial_result
+
+    def adopt_trial(self, source_name: str = "") -> None:
+        """Take the tried map as this game's own and jump to the DONE screen.
+
+        The adopted copy is loaded exactly as a saved map is, so the driver
+        lands on the same grid they would after a recording — free to re-drive
+        the racing line for this class, add a pit lane, or just save. `_game`
+        comes from live telemetry, so saving writes it under the adopting
+        game's id.
+        """
+        if self._trial_map is None:
+            return
+        adopted = track_match.adopt(
+            self._trial_map.to_dict(), self._game, self._car_class,
+            source_name=source_name, now=_utc_now())
+        self._clear_trial()
+        self.load_existing(TrackMap.from_dict(adopted))
+
+    def reject_trial(self) -> None:
+        """The map doesn't fit (or the driver disagrees) — record from scratch."""
+        self._clear_trial()
+        self.restart()
+
+    def _clear_trial(self) -> None:
+        self._trial_map = None
+        self._trial_result = None
+        self._trial_line = []
 
     # ── Phase buttons ─────────────────────────────────────────────────────
 
     def accept(self) -> None:
         """Accept the lap under review and advance the phase."""
-        if self._state != State.REVIEW:
+        if self._state != State.REVIEW or self._trial_map is not None:
+            return    # a trial lap is adopted or rejected, never accepted
+        if self._sector_mode:
+            self._accept_sector_marks()
             return
         if self._pit_mode:
             self._pit_lane = self._finish_pit()
@@ -657,6 +810,10 @@ class TrackRecorder:
     def redo(self) -> None:
         """Discard the lap under review and re-drive the same phase / attempt."""
         if self._state != State.REVIEW:
+            return
+        if self._sector_mode:
+            self._sector_taps = []
+            self._state = State.RECORDING
             return
         if self._pit_mode:
             self._reset_pit_capture()
@@ -742,6 +899,7 @@ class TrackRecorder:
             self._game = tmap.game
         if tmap.track:
             self._track = tmap.track
+            self._layout = tmap.layout
         # car_class is intentionally NOT taken from the file — it's the live class.
         self._track_len = tmap.game_track_length_m or self._track_len
         self._loaded = True
@@ -780,15 +938,128 @@ class TrackRecorder:
 
     def start_pit_lane(self) -> None:
         """Begin the optional pit-lane pass from the DONE screen."""
-        if self._state == State.DONE and not self._pit_mode:
+        if (self._state == State.DONE and not self._pit_mode
+                and self.supports_pit):
             self._pit_mode = True
             self._reset_pit_capture()
             self._state = State.ARMING
 
+    # ── Sector lines, marked by hand ──────────────────────────────────────
+    #
+    # A game with a sector field (F1) gets its sector lines for free while
+    # the edges and line are driven. Forza sends none, so the driver marks
+    # them: tap MARK as the car passes each of the game's sector boards. Two
+    # taps make three sectors (core/sector_timer.py times exactly two lines).
+    # Each tap is snapped onto the map's line and stored as the map editor
+    # stores one — a fraction of the line's vertices times the track length —
+    # so the timer finds it exactly where it was put.
+
+    @property
+    def supports_sector_marks(self) -> bool:
+        """Whether sector lines are marked by hand for this game — only where
+        the game reports no sectors of its own."""
+        return self._game in _NO_SECTOR_GAMES
+
+    @property
+    def can_mark_sectors(self) -> bool:
+        return (self.supports_sector_marks and self._state == State.DONE
+                and not self._pit_mode
+                and bool(self._sector_reference()) and self._track_len > 0)
+
+    @property
+    def has_sectors(self) -> bool:
+        return len(self._sectors) >= 2
+
+    @property
+    def sector_mode(self) -> bool:
+        return self._sector_mode
+
+    @property
+    def sector_taps(self) -> int:
+        return len(self._sector_taps)
+
+    def start_sector_marks(self) -> None:
+        """Begin marking sector lines from the DONE screen."""
+        if self.can_mark_sectors:
+            self._sector_mode = True
+            self._sector_taps = []
+            self._state = State.RECORDING
+
+    def mark_sector(self) -> str:
+        """The MARK button: the car's position now begins the next sector.
+        Returns a note for the view ("" when nothing was marked)."""
+        if not (self._sector_mode and self._state == State.RECORDING):
+            return ""
+        if self._last_pos is None:
+            return "NO POSITION YET"
+        mark = self._snap_sector(self._last_pos)
+        if mark is None:
+            return "NO LINE TO MARK ON"
+        d = mark["lap_dist_m"]
+        if d < _SECTOR_GAP_M or d > self._track_len - _SECTOR_GAP_M:
+            return "TOO CLOSE TO START/FINISH"
+        if any(abs(d - self._snap_sector(t)["lap_dist_m"]) < _SECTOR_GAP_M
+               for t in self._sector_taps):
+            return "TOO CLOSE TO THE LAST MARK"
+        self._sector_taps.append(self._last_pos)
+        if len(self._sector_taps) >= 2:
+            self._state = State.REVIEW
+        return f"SECTOR {len(self._sector_taps) + 1} MARKED"
+
+    def cancel_sector_marks(self) -> None:
+        """Back to DONE, keeping whatever sector lines the map had."""
+        if self._sector_mode:
+            self._sector_mode = False
+            self._sector_taps = []
+            self._state = State.DONE
+
+    def _sector_reference(self) -> list:
+        """The line taps are snapped to: this class's racing line, else any
+        class's, else the centre of the track."""
+        if self._racing_line:
+            return self._racing_line
+        for entry in self._loaded_lines.values():
+            if entry.get("racing_line"):
+                return entry["racing_line"]
+        if self._left and len(self._left) == len(self._right):
+            return [((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+                    for a, b in zip(self._left, self._right)]
+        return self._left
+
+    def _snap_sector(self, pos) -> dict:
+        line = self._sector_reference()
+        if len(line) < 2 or self._track_len <= 0:
+            return None
+        loc = LineLocator(line)
+        i, t, foot, _d = loc.locate(pos)
+        f = loc.index_fraction(i, t)
+        # Stored on the centre of the track, as the map editor places one.
+        if self._left and len(self._left) == len(self._right):
+            k = f * (len(self._left) - 1)
+            j = min(int(k), len(self._left) - 2)
+            u = k - j
+            mid = lambda e: (e[j][0] + (e[j + 1][0] - e[j][0]) * u,
+                             e[j][1] + (e[j + 1][1] - e[j][1]) * u)
+            l, r = mid(self._left), mid(self._right)
+            foot = ((l[0] + r[0]) / 2, (l[1] + r[1]) / 2)
+        return {"pos": [round(foot[0], 2), round(foot[1], 2)],
+                "lap_dist_m": round(f * self._track_len, 1)}
+
+    def _accept_sector_marks(self) -> None:
+        marks = sorted((self._snap_sector(t) for t in self._sector_taps),
+                       key=lambda m: m["lap_dist_m"])
+        # `index` is the sector each line begins, 0-based as the game counts
+        # (S2 = 1) — the recorder's convention for F1's own sector field.
+        self._sectors = [dict(m, index=k + 1) for k, m in enumerate(marks)]
+        self._sector_mode = False
+        self._sector_taps = []
+        self._state = State.DONE
+
     def redrive_pit(self) -> None:
         """Add or replace the pit lane from the DONE screen (clears any existing
         lane so a re-drive fully replaces it)."""
-        if self._state == State.DONE and not self._pit_mode:
+        if (self._state == State.DONE and not self._pit_mode
+                and self.supports_pit):
             self._pit_mode = True
             self._reset_pit_capture()
             self._pit_lane = []
@@ -843,6 +1114,8 @@ class TrackRecorder:
 
     @property
     def phase(self) -> Phase:
+        if self._sector_mode:
+            return Phase.SECTORS
         if self._pit_mode:
             return Phase.PIT
         if self._phase_idx >= len(_PHASE_ORDER):
@@ -855,6 +1128,8 @@ class TrackRecorder:
 
     @property
     def phase_label(self) -> str:
+        if self._trial_map is not None:
+            return "TRY EXISTING MAP"
         return _PHASE_LABEL[self.phase]
 
     @property
@@ -925,7 +1200,13 @@ class TrackRecorder:
 
     @property
     def can_add_pit(self) -> bool:
-        return self._state == State.DONE and not self._pit_lane
+        return (self._state == State.DONE and not self._pit_lane
+                and self.supports_pit)
+
+    @property
+    def supports_pit(self) -> bool:
+        """Whether this game reports the pit-lane flag the pit pass needs."""
+        return self._game not in _NO_PIT_FLAG_GAMES
 
     @property
     def has_pit(self) -> bool:
@@ -955,6 +1236,7 @@ class TrackRecorder:
         where an existing-track prompt may still be offered."""
         return (self._state == State.ARMING and not self._pit_mode
                 and self._phase_idx == 0 and not self._single_phase
+                and self._trial_map is None
                 and not (self._left or self._right or self._racing_line
                          or self._attempts or self._loaded))
 
@@ -980,7 +1262,16 @@ class TrackRecorder:
 
     @property
     def sector_marks(self) -> list:
+        """Marks to draw: the taps so far while marking by hand, else the
+        boundaries captured on the lap being driven."""
+        if self._sector_mode:
+            return [self._snap_sector(t) for t in self._sector_taps]
         return self._sector_marks
+
+    @property
+    def sectors(self) -> list:
+        """The sector lines the map will be saved with."""
+        return self._sectors
 
     @property
     def track_name(self) -> str:
@@ -1009,6 +1300,10 @@ class TrackRecorder:
         label = self.phase_label
         if self.phase == Phase.RACING:
             label = f"{label} ({self.attempt}/{self._target_attempts})"
+        if self.phase == Phase.SECTORS:
+            if self._state == State.REVIEW:
+                return "SECTOR LINES — ACCEPT OR RE-DRIVE"
+            return f"TAP MARK WHERE SECTOR {len(self._sector_taps) + 2} STARTS"
         if self.phase == Phase.PIT:
             if self._state == State.ARMING:
                 return "PIT LANE — DRIVE INTO THE PITS TO BEGIN"
@@ -1060,6 +1355,7 @@ class TrackRecorder:
         return TrackMap(
             game=self._game,
             track=self._track,
+            layout=self._layout,
             game_track_length_m=self._track_len,
             notes=self._notes,
             orientation=self._orientation,        # cosmetic display rotation, carried through edits

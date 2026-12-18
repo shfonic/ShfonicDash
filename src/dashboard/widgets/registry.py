@@ -32,7 +32,15 @@ from .proximity          import ProximityWidget
 from .spotter            import SpotterWidget
 from .track_map          import TrackMapWidget, MiniMapWidget
 from .aero               import AeroWidget
+from .car_setup          import CarSetupWidget
+from .damage             import DamageWidget
 from .qualifying_table   import QualifyingTableWidget
+from .gt_tiles           import (TileWidget, GTHeaderWidget, GearTileWidget,
+                                 TyreTileWidget, SectorTileWidget,
+                                 AidsTileWidget, LapHistoryTileWidget,
+                                 ERSTileWidget, StandingsTileWidget,
+                                 PedalsTileWidget, MiniMapTileWidget,
+                                 BatteryTileWidget, SpotterTileWidget)
 
 REGISTRY: dict[str, type] = {
     'GearWidget':        GearWidget,
@@ -64,5 +72,21 @@ REGISTRY: dict[str, type] = {
     'TrackMapWidget':         TrackMapWidget,
     'MiniMapWidget':          MiniMapWidget,
     'AeroWidget':             AeroWidget,
+    'CarSetupWidget':         CarSetupWidget,
+    'DamageWidget':           DamageWidget,
     'QualifyingTableWidget':  QualifyingTableWidget,
+    # GT boards (gt_tiles.py) — outlined tiles over a priority list of sources
+    'TileWidget':             TileWidget,
+    'GTHeaderWidget':         GTHeaderWidget,
+    'GearTileWidget':         GearTileWidget,
+    'TyreTileWidget':         TyreTileWidget,
+    'SectorTileWidget':       SectorTileWidget,
+    'AidsTileWidget':         AidsTileWidget,
+    'LapHistoryTileWidget':   LapHistoryTileWidget,
+    'ERSTileWidget':          ERSTileWidget,
+    'StandingsTileWidget':    StandingsTileWidget,
+    'PedalsTileWidget':       PedalsTileWidget,
+    'MiniMapTileWidget':      MiniMapTileWidget,
+    'BatteryTileWidget':      BatteryTileWidget,
+    'SpotterTileWidget':      SpotterTileWidget,
 }

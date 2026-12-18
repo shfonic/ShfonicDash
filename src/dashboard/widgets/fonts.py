@@ -82,7 +82,25 @@ FAMILIES: dict[str, dict] = {
         'ui':      {'files': _UI_FILES, 'system': _UI_SYSTEM},
         'digital': {'files': _DIGITAL_FILES, 'system': _DIGITAL_SYSTEM, 'subst': True},
     },
+    # GT — the Claude Design GT boards: Barlow figures, Barlow Semi Condensed
+    # captions. Both OFL (licence in fonts/Barlow-OFL.txt). Saira stays behind
+    # each as the fallback, since it is the nearest bundled face.
+    'gt': {
+        'display': {'files': ['Barlow-SemiBold.ttf'] + _DISPLAY_FILES,
+                    'system': _DISPLAY_SYSTEM},
+        'heavy':   {'files': ['Barlow-Bold.ttf'] + _DISPLAY_FILES,
+                    'system': _DISPLAY_SYSTEM, 'bold': True},
+        'ui':      {'files': ['BarlowSemiCondensed-SemiBold.ttf'] + _UI_FILES,
+                    'system': _UI_SYSTEM},
+        'light':   {'files': ['BarlowSemiCondensed-Medium.ttf'] + _UI_FILES,
+                    'system': _UI_SYSTEM},
+        'digital': {'files': _DIGITAL_FILES, 'system': _DIGITAL_SYSTEM},
+    },
 }
+
+# Roles a family may leave out, and the role that stands in for each. Only the
+# GT family draws a separate heavy (gear, banner) and light (unit suffix) cut.
+_ROLE_FALLBACK = {'heavy': 'display', 'light': 'ui'}
 
 DEFAULT_FAMILY = 'default'
 _family = DEFAULT_FAMILY
@@ -104,8 +122,10 @@ def current_family() -> str:
 
 
 def _load_role(role: str, size: int) -> pygame.font.Font:
-    spec = FAMILIES.get(_family, FAMILIES[DEFAULT_FAMILY]).get(role) \
-        or FAMILIES[DEFAULT_FAMILY][role]
+    family = FAMILIES.get(_family, FAMILIES[DEFAULT_FAMILY])
+    spec = (family.get(role)
+            or family.get(_ROLE_FALLBACK.get(role, role))
+            or FAMILIES[DEFAULT_FAMILY][_ROLE_FALLBACK.get(role, role)])
     files = spec.get('files', [])
     system = spec.get('system', [])
     bold = spec.get('bold', False)
@@ -177,6 +197,24 @@ def load_ui(size: int) -> pygame.font.Font:
     key = (_family, 'ui', size)
     if key not in _cache:
         _cache[key] = _load_role('ui', size)
+    return _cache[key]
+
+
+def load_heavy(size: int) -> pygame.font.Font:
+    """The heaviest figure cut — the gear digit, alert banners. Falls back to
+    the display role in families that have no separate one."""
+    key = (_family, 'heavy', size)
+    if key not in _cache:
+        _cache[key] = _load_role('heavy', size)
+    return _cache[key]
+
+
+def load_light(size: int) -> pygame.font.Font:
+    """A lighter caption cut — unit suffixes beside a figure. Falls back to
+    the ui role in families that have no separate one."""
+    key = (_family, 'light', size)
+    if key not in _cache:
+        _cache[key] = _load_role('light', size)
     return _cache[key]
 
 

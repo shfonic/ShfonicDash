@@ -57,6 +57,78 @@ PRESETS = {
         "abs_max": 8,
         "session_type": "race",
     },
+    # A GTE car, and the GT3 as each game the GT boards serve really sends
+    # it: PC2 reports gaps, pressures and engine temps but no aids; Forza
+    # Motorsport reports none of the gaps, pressures, lap or car counts, and
+    # its fuel is a percentage. `unreported` fields are left at the model's
+    # default, so the boards' fallbacks can be seen working.
+    "gte": {
+        "game": "acc",
+        "car_class": "gte",
+        "car_name": "Porsche 911 RSR",
+        "max_rpm": 9500,
+        "rpm_idle": 1100,
+        "max_speed": 290.0,
+        "gear_thresholds": [0, 65, 115, 165, 215, 255, 290],
+        "fuel_capacity": 90.0,
+        "fuel_per_lap": 3.4,
+        "tyre_compound": "",
+        "tyre_temp_optimal": (88.0, 88.0, 86.0, 86.0),
+        "tyre_temp_cold": (40.0, 40.0, 40.0, 40.0),
+        "tyre_pressure_target": (27.5, 27.5, 26.5, 26.5),
+        "has_ers": False,
+        "has_drs": False,
+        "tc_max": 10,
+        "abs_max": 10,
+        "session_type": "race",
+        "engine_temps": True,
+    },
+    "pcars2_gt3": {
+        "game": "pcars2",
+        "car_class": "gt3",
+        "car_name": "Porsche 911 GT3 R",
+        "max_rpm": 9000,
+        "rpm_idle": 1000,
+        "max_speed": 280.0,
+        "gear_thresholds": [0, 60, 110, 160, 210, 245, 280],
+        "fuel_capacity": 120.0,
+        "fuel_per_lap": 3.1,
+        "tyre_compound": "",
+        "tyre_temp_optimal": (88.0, 88.0, 86.0, 86.0),
+        "tyre_temp_cold": (40.0, 40.0, 40.0, 40.0),
+        "tyre_pressure_target": (27.5, 27.5, 26.5, 26.5),
+        "has_ers": False,
+        "has_drs": False,
+        "tc_max": 0,
+        "abs_max": 0,
+        "session_type": "race",
+        "engine_temps": True,
+        "unreported": ("fuel_per_lap", "fuel_laps_remaining", "session_elapsed"),
+    },
+    "fm_gt3": {
+        "game": "fm",
+        "car_class": "gt3",
+        "car_name": "Porsche 911 GT3 R",
+        "max_rpm": 9000,
+        "rpm_idle": 1000,
+        "max_speed": 280.0,
+        "gear_thresholds": [0, 60, 110, 160, 210, 245, 280],
+        "fuel_capacity": 100.0,   # Forza: percent of the tank
+        "fuel_per_lap": 4.0,
+        "tyre_compound": "",
+        "tyre_temp_optimal": (88.0, 88.0, 86.0, 86.0),
+        "tyre_temp_cold": (40.0, 40.0, 40.0, 40.0),
+        "tyre_pressure_target": (0.0, 0.0, 0.0, 0.0),
+        "has_ers": False,
+        "has_drs": False,
+        "tc_max": 0,
+        "abs_max": 0,
+        "session_type": "race",
+        "unreported": ("tyre_pressure", "gap_ahead", "gap_behind", "total_laps",
+                       "total_cars", "fuel_per_lap", "fuel_laps_remaining",
+                       "session_time_remaining", "best_sector1", "best_sector2",
+                       "best_sector3"),
+    },
     "f1": {
         "game": "f1_25",
         "car_class": "formula1",
@@ -75,6 +147,29 @@ PRESETS = {
         "has_drs": True,
         "tc_max": 8,
         "abs_max": 8,
+        "session_type": "hotlap",
+    },
+    # F1 2017: the 2017 regulation car — V6 hybrid, ultrasoft-to-hard Pirellis,
+    # a little slower than the current cars. Its own car_class so the sheet of
+    # records never mixes a 2017 lap in with a 2025 one.
+    "f1_17": {
+        "game": "f1_17",
+        "car_class": "formula1_2017",
+        "car_name": "",
+        "max_rpm": 13000,
+        "rpm_idle": 4000,
+        "max_speed": 340.0,
+        "gear_thresholds": [0, 80, 140, 190, 240, 275, 310, 340],
+        "fuel_capacity": 105.0,
+        "fuel_per_lap": 1.9,
+        "tyre_compound": "Ultra Soft",
+        "tyre_temp_optimal": (98.0, 98.0, 96.0, 96.0),
+        "tyre_temp_cold": (50.0, 50.0, 50.0, 50.0),
+        "tyre_pressure_target": (21.5, 21.5, 20.5, 20.5),
+        "has_ers": True,
+        "has_drs": True,
+        "tc_max": 2,
+        "abs_max": 1,
         "session_type": "hotlap",
     },
     "f2": {
@@ -427,6 +522,7 @@ _TRACK_LENGTH = _track_length()
 LAP_TIMES = {
     "gt3": 90.0,
     "gt4": 95.0,
+    "gte": 92.0,
     "formula1": 80.0,
     "formula1_2026": 78.0,
     "f2": 85.0,
@@ -443,15 +539,41 @@ LAP_TIMES = {
 }
 
 
+# Mock safety-car cycle: 10 s racing, then 40 s under the car — the last
+# 10 s of it "ending" (SC in this lap / VSC ending) — repeating.
+_SC_CLEAR_S = 10.0
+_SC_ON_S = 40.0
+_SC_ENDING_S = 10.0
+
+
+def mock_safety_car(kind: str, t: float) -> tuple:
+    """(safety_car, delta, phase) for a mock SC of `kind` at `t` seconds in.
+
+    The delta wanders between about +2.0 s and -0.8 s on a 12 s cycle, so it
+    spends most of the period within the delta and dips briefly too fast —
+    both readings show up within a single deployment.
+    """
+    phase_t = t % (_SC_CLEAR_S + _SC_ON_S)
+    if phase_t < _SC_CLEAR_S:
+        return "", None, ""
+    on_t = phase_t - _SC_CLEAR_S
+    delta = 0.6 + 1.4 * math.sin(on_t * 2 * math.pi / 12.0)
+    phase = "ending" if on_t >= _SC_ON_S - _SC_ENDING_S else "deployed"
+    return kind, round(delta, 2), phase
+
+
 class MockTelemetry(TelemetrySource):
 
     def __init__(self, preset: str = "gt3", session_type: str = None,
-                 prefill_laps: int = 0):
+                 prefill_laps: int = 0, safety_car: str = ""):
         if preset not in PRESETS:
             raise ValueError(f"Unknown mock preset '{preset}'. Choose from: {list(PRESETS)}")
         self._cfg          = PRESETS[preset]
         self._session_type = session_type or self._cfg["session_type"]
         self._prefill_laps = prefill_laps
+        # "sc" / "vsc": cycle that safety car on and off so the banner, its
+        # delta readout and the green flag on the way out can all be seen.
+        self._safety_car   = safety_car or ""
         self._lock         = threading.Lock()
         self._running      = False
         self._thread       = None
@@ -507,6 +629,7 @@ class MockTelemetry(TelemetrySource):
 
         # Lap timing
         lap_start = time.time()
+        self._t0 = lap_start
         lap_number = 1
         lap_time = 0.0
         last_lap = 0.0
@@ -590,8 +713,14 @@ class MockTelemetry(TelemetrySource):
             speed = max(0.0, min(max_speed + 5.0, speed + accel * 0.1 + random.uniform(-1.0, 1.0)))
 
             # === GEAR ===
+            # thresholds are gear BOUNDARIES: gear g runs from thresholds[g-1]
+            # to thresholds[g]. So crossing thresholds[1] puts you in second,
+            # not first — enumerating from 1 here left the car a whole gear
+            # low at every speed above the first boundary, which is why it
+            # was still reported in 1st at 106 km/h and why the revs sat
+            # pinned at the top of a band it had long since left.
             target_gear = 1
-            for i, threshold in enumerate(thresholds[1:], 1):
+            for i, threshold in enumerate(thresholds[1:], 2):
                 if speed >= threshold:
                     target_gear = i
             target_gear = min(target_gear, max_gear)
@@ -611,10 +740,30 @@ class MockTelemetry(TelemetrySource):
                 gear_str = target_gear_str
 
             # === RPM ===
+            # Revs follow where the car sits WITHIN the current gear's speed
+            # band, which is what a gearbox actually does: they climb through
+            # a gear and drop on the upshift.
+            #
+            # The previous model took the car's position in its WHOLE speed
+            # range and scaled it by 1/gear_ratio, which overshoots badly in
+            # the middle gears — 4th at 245 km/h computed 14,320 rpm against
+            # a 12,500 limit. Everything above the limit clamps, so the
+            # engine sat pinned for 71% of a drive, the rev readout looked
+            # frozen and the shift lights never went out.
             current_gear_num = int(gear_str) if gear_str not in ("N", "R") else 1
-            gear_ratio = current_gear_num / max_gear
-            base_rpm = cfg["rpm_idle"] + (max_rpm - cfg["rpm_idle"]) * (speed / max_speed) * (1.0 / max(gear_ratio, 0.2))
-            rpm = int(max(cfg["rpm_idle"], min(max_rpm, base_rpm + throttle * 800 + random.uniform(-200, 200))))
+            idx = max(1, min(current_gear_num, len(thresholds) - 1))
+            band_lo = thresholds[idx - 1]
+            band_hi = thresholds[idx] if idx < len(thresholds) else max_speed
+            through = min(1.0, max(0.0, (speed - band_lo) / max(1.0, band_hi - band_lo)))
+            # An upshift drops the revs by the gap between ratios, not to
+            # idle. First gear is the exception: it genuinely starts from a
+            # standstill, so it gets the whole band.
+            after_shift = 0.0 if current_gear_num <= 1 else 0.70
+            rev_frac = after_shift + (1.0 - after_shift) * through
+            base_rpm = cfg["rpm_idle"] + (max_rpm - cfg["rpm_idle"]) * rev_frac
+            rpm = int(max(cfg["rpm_idle"],
+                          min(max_rpm,
+                              base_rpm + throttle * 250 + random.uniform(-120, 120))))
 
             # === TYRES ===
             optimal = cfg["tyre_temp_optimal"]
@@ -660,12 +809,20 @@ class MockTelemetry(TelemetrySource):
             # === ACTIVE AERO + BOOST (F1 2026) ===
             active_aero_mode = ""
             active_aero_available = False
+            boost_available = False
             boost_active = False
             if cfg.get("has_active_aero"):
-                active_aero_available = True
-                active_aero_mode = "straight" if speed > 200 and throttle > 0.75 else "corner"
+                # Three states, like the real thing: outside the zone it cannot
+                # be used at all, inside it the driver still has to take it.
+                active_aero_available = (lap_time % 20) > 13
+                active_aero_mode = (
+                    "straight"
+                    if active_aero_available and speed > 200 and throttle > 0.75
+                    else "corner"
+                )
             if cfg.get("has_boost"):
-                boost_active = (lap_time % 25) > 20 and speed > 220
+                boost_available = (lap_time % 25) > 17
+                boost_active = boost_available and (lap_time % 25) > 20 and speed > 220
 
             # === SECTORS & LAPS ===
             prev_sector = sector
@@ -780,6 +937,21 @@ class MockTelemetry(TelemetrySource):
                 drs_active=drs_active,
                 tc_level=tc_level,
                 abs_level=abs_level,
+                # F1-only car state (Car Status / Telemetry / Damage packets).
+                # Bias steps a click every 20 s so the setup widget's change
+                # highlight can be seen; the damage is a nicked front-left
+                # wing from lap 3, enough to demo without alarming.
+                **(dict(
+                    brake_bias=56 + (int(now / 20) % 3 - 1),
+                    fuel_mix=1,
+                    brake_temp=(round(480 + brake * 420, 0),
+                                round(470 + brake * 420, 0),
+                                round(400 + brake * 300, 0),
+                                round(395 + brake * 300, 0)),
+                    engine_temp=round(104 + throttle * 4, 0),
+                    wing_damage=(12 if lap_number >= 3 else 0, 0, 0),
+                    floor_damage=4 if lap_number >= 3 else 0,
+                ) if cfg["game"] == "f1_25" else {}),
                 ers_deploy_mode=ers_mode,
                 ers_stored_energy=round(ers_energy, 3),
                 # Tyres
@@ -827,6 +999,7 @@ class MockTelemetry(TelemetrySource):
                 # F1 2026
                 active_aero_mode=active_aero_mode,
                 active_aero_available=active_aero_available,
+                boost_available=boost_available,
                 boost_active=boost_active,
                 # Race info
                 position=position,
@@ -846,6 +1019,24 @@ class MockTelemetry(TelemetrySource):
                 car_name=cfg["car_name"],
                 track="Mock Circuit",
             )
+            if cfg.get("engine_temps"):
+                # What PC2 reports and Forza does not: brake, coolant and oil
+                # temperatures and the weather — the GT endurance board's own.
+                data.brake_temp = (round(420 + brake * 380, 0), round(430 + brake * 380, 0),
+                                   round(360 + brake * 260, 0), round(365 + brake * 260, 0))
+                data.water_temp = round(88 + throttle * 5, 0)
+                data.oil_temp = round(98 + throttle * 6, 0)
+                data.track_temp, data.air_temp = 31.0, 24.0
+            for name in cfg.get("unreported", ()):
+                setattr(data, name, getattr(TelemetryData, name, None)
+                        if not isinstance(getattr(data, name), tuple)
+                        else (0.0, 0.0, 0.0, 0.0))
+            if self._safety_car:
+                sc, sc_delta, sc_phase = mock_safety_car(
+                    self._safety_car, time.time() - self._t0)
+                data.safety_car = sc
+                data.safety_car_delta = sc_delta
+                data.safety_car_phase = sc_phase
 
             with self._lock:
                 self._data = data
@@ -853,6 +1044,11 @@ class MockTelemetry(TelemetrySource):
             time.sleep(0.1)
 
     def read(self) -> TelemetryData:
+        # The mock generates rather than receives, so every read is as good
+        # as a packet having just landed. Without this it would look like a
+        # dead feed and every rim/UI path that asks "is the game sending?"
+        # would be untestable on the Mac — which is most of them.
+        self._last_packet = time.monotonic()
         with self._lock:
             return replace(self._data)
 

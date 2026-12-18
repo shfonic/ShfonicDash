@@ -1,6 +1,12 @@
 """Unit system — controls the display units for speed, tyre temperature,
 and tyre pressure.
 
+Temperature is its own choice (°C / °F), separate from the Metric/Imperial
+preset that sets speed, distance and pressure: plenty of drivers who want
+km/h still think in Fahrenheit, and the other way round. Every reading is
+CELSIUS internally — sources convert on the way in (Forza reports °F), and
+colour thresholds stay in °C — so only the number drawn changes.
+
 Separate axis from themes.py / accents.py: those mutate design_system colours,
 this exposes conversion + label functions that widgets call at draw time so
 the displayed numbers update live when the setting changes.
@@ -26,6 +32,10 @@ DEFAULT_UNITS = "metric"
 
 _current = DEFAULT_UNITS
 
+TEMP_UNITS = ("C", "F")
+DEFAULT_TEMP = "C"
+_temp = DEFAULT_TEMP
+
 
 def set_unit_system(mode: str) -> None:
     global _current
@@ -44,12 +54,21 @@ def convert_speed(kmh: float) -> float:
     return kmh if _current == "metric" else kmh * 0.621371
 
 
+def set_temp_unit(unit: str) -> None:
+    global _temp
+    _temp = unit if unit in TEMP_UNITS else DEFAULT_TEMP
+
+
+def get_temp_unit() -> str:
+    return _temp
+
+
 def temp_label() -> str:
-    return UNIT_SYSTEMS[_current]["temp"]
+    return "°F" if _temp == "F" else "°C"
 
 
 def convert_temp(celsius: float) -> float:
-    return celsius if _current == "metric" else celsius * 9 / 5 + 32
+    return celsius * 9 / 5 + 32 if _temp == "F" else celsius
 
 
 def pressure_label() -> str:

@@ -1,5 +1,6 @@
 {
-    "name": "F1 Race",
+    "name": "Cockpit · Race",
+    "description": "Delta and rev arc, tyres, ERS, fuel, gaps and pedals",
     "skin": "hero",
     "groups": [
         {

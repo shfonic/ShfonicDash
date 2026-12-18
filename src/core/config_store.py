@@ -67,6 +67,54 @@ def set_last_game(config: dict, game_id: str) -> None:
     save(config)
 
 
+SESSION_CHOICES = ("race", "qualifying", "practice", "hotlap")
+
+
+def session_choice(config: dict, game_id: str) -> str:
+    """The session type the driver last picked for a game that does not
+    report one (Forza Motorsport), defaulting to race. Remembered so the
+    picker starts on it and a START from the rim — which has no room for a
+    picker — has something to use."""
+    choice = (config.get("session_choice") or {}).get(game_id, "")
+    return choice if choice in SESSION_CHOICES else "race"
+
+
+def set_session_choice(config: dict, game_id: str, session_type: str) -> None:
+    """Persist the picked session type for `game_id` (see ``session_choice``)."""
+    if session_type not in SESSION_CHOICES:
+        return
+    config.setdefault("session_choice", {})[game_id] = session_type
+    save(config)
+
+
+def temp_unit(config: dict) -> str:
+    """The temperature display unit, "C" or "F". Its own setting since
+    v0.157.0; before that it came with the Metric/Imperial preset, so a
+    config that has never set it keeps what that preset gave it."""
+    v = config.get("temp_unit")
+    if v in ("C", "F"):
+        return v
+    return "F" if config.get("units") == "imperial" else "C"
+
+
+def fm_car_classes(config: dict) -> dict:
+    """The driver's answers to "what kind of car is this?" for Forza
+    Motorsport cars missing from telemetry/forza_classes.py: ordinal (as a
+    string, JSON keys are) → class id."""
+    v = config.get("fm_car_classes")
+    return dict(v) if isinstance(v, dict) else {}
+
+
+def set_fm_car_class(config: dict, ordinal: int, car_class: str) -> None:
+    from telemetry.forza_classes import CLASS_IDS
+    if car_class not in CLASS_IDS or ordinal <= 0:
+        return
+    classes = fm_car_classes(config)
+    classes[str(ordinal)] = car_class
+    config["fm_car_classes"] = classes
+    save(config)
+
+
 _WINDOW_CHOICES = (1, 7, 30, -1)
 
 
@@ -99,6 +147,43 @@ def web_app_mode(config: dict) -> str:
     Unknown values fall back to the safe "menu" default."""
     value = (config.get("web_app_mode") or "menu").strip().lower()
     return value if value in _WEB_APP_MODES else "menu"
+
+
+def rim_display(config: dict) -> bool:
+    """Whether to stream car state to the steering-wheel rim display.
+
+    Off by default, and switchable from SETTINGS -> DATA. It began as
+    config-only on the argument that a switch for a device you do not own is
+    noise; that argument lost to the first time the feature had to be
+    enabled on the Pi, where `config.json` is gitignored and therefore a
+    different file from the one on the development machine. Editing JSON
+    over SSH to turn on a display bolted to your steering wheel is a worse
+    cost than one more row on a tab most drivers never open.
+
+    When it is on, the link costs nothing if nothing is plugged in: the
+    sender simply fails to find a port and retries in the background.
+
+    `"rim_port"` is still config-only, and pins the device rather than
+    autodetecting it. That one really is for a situation almost nobody has.
+    """
+    return bool(config.get("rim_display", False))
+
+
+def show_shift_lights(config: dict) -> bool:
+    """Whether layouts draw the top shift-light strip (default on).
+
+    Off for a wheel with LEDs of its own (the RS50 has a strip built in), so
+    the Pi is not a second, slightly-out-of-step copy of the same lights.
+    Hides the widget on every layout; the strip's space is left empty rather
+    than reflowed. Read when a session starts — the switch lives on the
+    menu-only DATA tab.
+    """
+    return bool(config.get("show_shift_lights", True))
+
+
+def rim_port(config: dict) -> str:
+    """Serial port for the rim, or "" to autodetect."""
+    return str(config.get("rim_port") or "").strip()
 
 
 def author(config: dict) -> str:

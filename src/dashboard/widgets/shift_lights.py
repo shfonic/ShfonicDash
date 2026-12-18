@@ -35,8 +35,20 @@ class ShiftLightsWidget(Widget):
     def __init__(self, x: int, y: int, width: int, height: int,
                  count: int = 15, rpm_start: float = _RPM_START_DEFAULT,
                  rpm_shift: float = _RPM_SHIFT_DEFAULT,
-                 style: str = 'bar'):
+                 style: str = 'bar', lamp_px: int = 0, pitch: int = 0,
+                 ring: bool = True, flag_blink: bool = False):
         super().__init__(x, y, width, height)
+        # Round lamps only: a fixed lamp diameter and centre-to-centre pitch
+        # (the row is then centred) instead of spreading across the width,
+        # and whether an unlit lamp gets an outline — on a skin whose BORDER
+        # is a bright frame colour (gt) the outline reads as a lit ring.
+        self._lamp_px = int(lamp_px)
+        self._pitch = int(pitch)
+        self._ring = bool(ring)
+        # Alternate lamps in the alert's colour while a flag or the pit
+        # limiter is up (the GT boards). Off: the strip stays a rev counter.
+        self._flag_blink = bool(flag_blink)
+        self._alert = None
         self.rpm       = 0
         self.max_rpm   = 8000
         self.count     = count
@@ -44,12 +56,28 @@ class ShiftLightsWidget(Widget):
         self._rpm_shift = rpm_shift
         self._round    = (style == 'round')
         self._flash    = False
+        self._game_fill = None   # the game's own strip fill, when it reports one
 
     def update(self, telemetry) -> None:
         self.rpm     = int(getattr(telemetry, 'rpm', 0))
         self.max_rpm = int(getattr(telemetry, 'max_rpm', 8000)) or 8000
-        frac = self._rpm_frac()
-        self._flash = frac >= self._rpm_shift
+        # A source that reports the game's own shift-light percentage wins.
+        # rpm/max_rpm is a *tachometer* reading pressed into service as a shift
+        # indicator, and the two only agree when the rev limiter happens to sit
+        # where the game put its last LED; where it doesn't, the strip in the
+        # cockpit disagrees with the strip on the wheel, which is the one thing
+        # it must never do.
+        pct = getattr(telemetry, 'rev_lights_percent', -1.0)
+        self._game_fill = (max(0.0, min(1.0, pct))
+                           if pct is not None and pct >= 0.0 else None)
+        # Flash on the raw signal, not the mapped fill: the fallback's fill is
+        # already stretched across the rev band, so testing it against
+        # rpm_shift would bring the flash on a shade early.
+        signal = self._game_fill if self._game_fill is not None else self._rpm_frac()
+        self._flash = signal >= self._rpm_shift
+        if self._flag_blink:
+            from .tile_sources import alert_state
+            self._alert = alert_state(telemetry)
 
     def draw(self, surface: pygame.Surface) -> None:
         self._draw_bg(surface, radius=4)
@@ -118,7 +146,13 @@ class ShiftLightsWidget(Widget):
         radius = max(3, min(int(self.height * 0.28), self.width // (n * 3)))
         margin = radius + 6
         span = max(1, self.width - margin * 2)
+        if self._lamp_px:
+            radius = max(2, self._lamp_px // 2)
+        if self._pitch:
+            span = self._pitch * (n - 1)
+            margin = (self.width - span) // 2
         cy = self.y + self.height // 2
+        alert = self._alert
 
         green_end = int(n * 0.40)
         amber_end = int(n * 0.72)
@@ -126,7 +160,9 @@ class ShiftLightsWidget(Widget):
         for i in range(n):
             cx = int(self.x + margin + (span * i / max(1, n - 1)))
 
-            if self._flash:
+            if alert is not None:
+                key = 'x' if i % 2 == 0 else None
+            elif self._flash:
                 key = 'b'
             elif i < active:
                 key = 'g' if i < green_end else ('a' if i < amber_end else 'r')
@@ -134,12 +170,18 @@ class ShiftLightsWidget(Widget):
                 key = None
 
             if key is None:
-                pygame.draw.circle(surface, _UNLIT, (cx, cy), radius)
-                pygame.draw.circle(surface, DS.BORDER, (cx, cy), radius, 1)
+                pygame.draw.circle(surface, DS.PANEL3 if not self._ring else _UNLIT,
+                                   (cx, cy), radius)
+                if self._ring:
+                    pygame.draw.circle(surface, DS.BORDER, (cx, cy), radius, 1)
                 continue
 
-            colour = {'g': DS.GREEN, 'a': DS.AMBER, 'r': DS.RED, 'b': DS.BLUE}[key]
-            glow = glow_colors[key]
+            if key == 'x':
+                colour = alert.led
+                glow = DS.led_glow_color(colour)
+            else:
+                colour = {'g': DS.GREEN, 'a': DS.AMBER, 'r': DS.RED, 'b': DS.BLUE}[key]
+                glow = glow_colors[key]
             pygame.draw.circle(surface, glow[0], (cx, cy), radius + 4)
             pygame.draw.circle(surface, glow[1], (cx, cy), radius + 2)
             pygame.draw.circle(surface, colour, (cx, cy), radius)
@@ -153,13 +195,22 @@ class ShiftLightsWidget(Widget):
             return 0.0
         return max(0.0, min(1.0, self.rpm / self.max_rpm))
 
-    def _active_count(self) -> int:
+    def _fill(self) -> float:
+        """How full the strip is, 0.0–1.0.
+
+        The game's own percentage is already the strip's fill — it is dark at
+        idle and full at the shift point — so it needs no rev band mapped onto
+        it. Only the rpm/max_rpm fallback does, because a rev fraction spends
+        most of its range below the first LED.
+        """
+        if self._game_fill is not None:
+            return self._game_fill
         frac = self._rpm_frac()
-        rpm_start = self._rpm_start
-        rpm_shift = self._rpm_shift
-        if frac < rpm_start:
-            return 0
-        if frac >= rpm_shift:
-            return self.count
-        return max(0, min(self.count,
-                          int((frac - rpm_start) / (rpm_shift - rpm_start) * self.count)))
+        if frac < self._rpm_start:
+            return 0.0
+        if frac >= self._rpm_shift:
+            return 1.0
+        return (frac - self._rpm_start) / (self._rpm_shift - self._rpm_start)
+
+    def _active_count(self) -> int:
+        return max(0, min(self.count, int(self._fill() * self.count)))

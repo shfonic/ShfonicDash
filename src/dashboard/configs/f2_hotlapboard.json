@@ -1,0 +1,187 @@
+{
+    "name": "Tiles · Hotlap (last 5 laps)",
+    "description": "Delta, your last five laps, corner-ahead map, best lap here to beat",
+    "sessions": [
+        "hotlap",
+        "practice"
+    ],
+    "skin": "gt",
+    "flag_banner": "header",
+    "widgets": [
+        {
+            "type": "ShiftLightsWidget",
+            "x": 0,
+            "y": 8,
+            "width": 800,
+            "height": 20,
+            "count": 15,
+            "style": "round",
+            "lamp_px": 16,
+            "pitch": 40,
+            "ring": false,
+            "flag_blink": true
+        },
+        {
+            "type": "GTHeaderWidget",
+            "x": 8,
+            "y": 40,
+            "width": 784,
+            "height": 28,
+            "right": [
+                "time_left",
+                "valid"
+            ],
+            "no_shift_lights": {
+                "y": 8
+            }
+        },
+        {
+            "type": "TileWidget",
+            "x": 8,
+            "y": 80,
+            "width": 272,
+            "height": 89,
+            "sources": [
+                "delta"
+            ],
+            "size": 40,
+            "no_shift_lights": {
+                "y": 48,
+                "height": 99
+            }
+        },
+        {
+            "type": "LapHistoryTileWidget",
+            "x": 8,
+            "y": 181,
+            "width": 272,
+            "height": 191,
+            "rows": 5,
+            "no_shift_lights": {
+                "y": 159,
+                "height": 213
+            }
+        },
+        {
+            "type": "TileWidget",
+            "x": 288,
+            "y": 80,
+            "width": 224,
+            "height": 68,
+            "sources": [
+                "speed"
+            ],
+            "size": 52,
+            "no_shift_lights": {
+                "y": 48
+            }
+        },
+        {
+            "type": "GearTileWidget",
+            "x": 288,
+            "y": 160,
+            "width": 224,
+            "height": 212,
+            "no_shift_lights": {
+                "y": 128,
+                "height": 244
+            },
+            "chips": [
+                "drs"
+            ],
+            "rpm": true
+        },
+        {
+            "type": "MiniMapTileWidget",
+            "x": 520,
+            "width": 272,
+            "y": 80,
+            "height": 138,
+            "no_shift_lights": {
+                "y": 48,
+                "height": 170
+            }
+        },
+        {
+            "type": "TileWidget",
+            "x": 520,
+            "y": 230,
+            "width": 272,
+            "height": 66,
+            "sources": [
+                "to_beat"
+            ],
+            "size": 30
+        },
+        {
+            "type": "PedalsTileWidget",
+            "x": 520,
+            "y": 308,
+            "width": 272,
+            "height": 64
+        },
+        {
+            "type": "SectorTileWidget",
+            "x": 8,
+            "y": 384,
+            "width": 168,
+            "height": 88
+        },
+        {
+            "type": "TileWidget",
+            "x": 184,
+            "y": 384,
+            "width": 160,
+            "height": 88,
+            "sources": [
+                "lap_time"
+            ],
+            "size": 28
+        },
+        {
+            "type": "TileWidget",
+            "x": 352,
+            "y": 384,
+            "width": 160,
+            "height": 88,
+            "sources": [
+                "best_lap"
+            ],
+            "size": 28
+        },
+        {
+            "type": "TileWidget",
+            "x": 520,
+            "y": 384,
+            "width": 128,
+            "height": 88,
+            "sources": [
+                "fuel_margin_laps",
+                "fuel"
+            ],
+            "size": 28
+        },
+        {
+            "type": "TileWidget",
+            "x": 656,
+            "y": 384,
+            "width": 64,
+            "height": 88,
+            "sources": [
+                "brake_bias"
+            ],
+            "size": 28
+        },
+        {
+            "type": "TileWidget",
+            "x": 728,
+            "y": 384,
+            "width": 64,
+            "height": 88,
+            "sources": [
+                "diff"
+            ],
+            "size": 28
+        }
+    ]
+}

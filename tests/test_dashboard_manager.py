@@ -155,3 +155,191 @@ def test_swipe_cycle_excludes_sub_namespaced_classes():
 
     names = [os.path.basename(p) for p in _configs_for_class("formula1_2026")]
     assert "formula1_2026_race.json" in names
+
+
+# ── rim layouts ──────────────────────────────────────────────────────────────
+
+import os as _os
+
+from core.dashboard_manager import (_RIM_DIR, _RIM_ENGAGE_S, _configs_for_class,
+                                    _resolve_config)
+
+
+def _name(path):
+    """`rim/formula1_raceboard.json` or `formula1_raceboard.json`."""
+    rel = _os.path.relpath(path, _os.path.dirname(_RIM_DIR))
+    return rel.replace(_os.sep, "/")
+
+
+def test_with_no_choice_a_car_with_tiles_opens_on_them():
+    """Tiles is the default theme (v0.166.0); Cockpit only when chosen."""
+    assert _name(_resolve_config("formula1", "qualifying")) == "formula1_qualiboard.json"
+    cockpit = {"formula1": {"theme": "Cockpit"}}
+    assert _name(_resolve_config("formula1", "race", picks=cockpit)) == \
+        "formula1_race.json"
+    # A car with no Tiles layouts keeps its own.
+    assert _name(_resolve_config("fm", "race")) == "fm_race.json"
+
+
+def test_rim_resolution_prefers_the_rim_set():
+    assert _name(_resolve_config("formula1", "race", rim=True)) == \
+        "rim/formula1_raceboard.json"
+    assert _name(_resolve_config("formula1", "race")) == "formula1_raceboard.json"
+
+
+def test_rim_resolution_follows_the_layout_alias():
+    """F1 2017 borrows formula1's layouts — and so its rim layouts too."""
+    assert _name(_resolve_config("formula1_2017", "race", rim=True)) == \
+        "rim/formula1_raceboard.json"
+
+
+def test_a_class_without_rim_layouts_keeps_its_own():
+    """No rim set must never mean a generic one: gt3 keeps gt3_race, and an
+    unknown class still reaches default.json from the normal set."""
+    assert _name(_resolve_config("gt3", "race", rim=True)) == "gt3_race.json"
+    assert (_resolve_config("no_such_class", "race", rim=True)
+            == _resolve_config("no_such_class", "race"))
+
+
+def test_rim_swipe_cycle_is_the_rim_set_when_there_is_one():
+    rim = [_name(p) for p in _configs_for_class("formula1", rim=True)]
+    assert rim and all(n.startswith("rim/formula1_") for n in rim)
+    assert not any(n.startswith("rim/formula1_2026") for n in rim)
+    gt3 = [_name(p) for p in _configs_for_class("gt3", rim=True)]
+    assert "gt3_race.json" in gt3
+
+
+def test_every_rim_layout_loads():
+    from dashboard.config_dashboard import ConfigDashboard
+    files = sorted(f for f in _os.listdir(_RIM_DIR) if f.endswith(".json"))
+    assert files
+    for f in files:
+        ConfigDashboard(_os.path.join(_RIM_DIR, f), 800, 480)
+
+
+def test_rim_layouts_never_repeat_what_the_rim_shows():
+    import json
+    on_rim = {"RevArcWidget", "PedalsWidget", "GearWidget", "SpeedWidget",
+              "RPMGaugeWidget", "RevSweepWidget"}
+    for f in _os.listdir(_RIM_DIR):
+        with open(_os.path.join(_RIM_DIR, f)) as fh:
+            types = {w["type"] for w in json.load(fh)["widgets"]}
+        assert not (types & on_rim), f
+
+
+def test_rim_layouts_are_up_to_date_with_the_generator():
+    import subprocess, sys
+    root = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
+    r = subprocess.run([sys.executable, _os.path.join(root, "tools",
+                                                      "build_rim_layouts.py"),
+                        "--check"], capture_output=True, text=True)
+    assert r.returncode == 0, ("configs/rim/ is stale — run "
+                               "tools/build_rim_layouts.py\n" + r.stdout)
+
+
+def _rim_mgr():
+    mgr = DashboardManager(800, 480)
+    _open_race(mgr)
+    assert _name(mgr._current_path) == "formula1_raceboard.json"
+    return mgr
+
+
+def test_rim_engages_only_after_the_dwell():
+    mgr = _rim_mgr()
+    mgr.set_rim_active(True, now=100.0)
+    mgr.set_rim_active(True, now=100.0 + _RIM_ENGAGE_S - 0.1)
+    assert not mgr.rim_layouts
+    assert _name(mgr._current_path) == "formula1_raceboard.json"
+    mgr.set_rim_active(True, now=100.0 + _RIM_ENGAGE_S)
+    assert mgr.rim_layouts
+    assert _name(mgr._current_path) == "rim/formula1_raceboard.json"
+
+
+def test_a_flicker_restarts_the_dwell():
+    mgr = _rim_mgr()
+    mgr.set_rim_active(True, now=0.0)
+    mgr.set_rim_active(False, now=2.0)
+    mgr.set_rim_active(True, now=2.5)
+    mgr.set_rim_active(True, now=2.5 + _RIM_ENGAGE_S - 0.1)
+    assert not mgr.rim_layouts
+
+
+def test_rim_drop_restores_the_full_layout_at_once():
+    """The gap is a driver with no speedometer anywhere — no dwell."""
+    mgr = _rim_mgr()
+    mgr.set_rim_active(True, now=0.0)
+    mgr.set_rim_active(True, now=_RIM_ENGAGE_S)
+    mgr.set_rim_active(False, now=_RIM_ENGAGE_S + 0.01)
+    assert not mgr.rim_layouts
+    assert _name(mgr._current_path) == "formula1_raceboard.json"
+
+
+def test_a_rim_switch_does_not_restart_the_session():
+    mgr = _rim_mgr()
+    mgr.update(_racing(position=7))
+    assert mgr.session.start_position == 7
+    mgr.set_rim_active(True, now=0.0)
+    mgr.set_rim_active(True, now=_RIM_ENGAGE_S)
+    mgr.update(_racing(position=6))
+    assert mgr.session.start_position == 7
+
+
+def test_a_rim_switch_drops_a_swipe_override():
+    mgr = _rim_mgr()
+    mgr._cycle(1)
+    assert mgr._manual_override
+    mgr.set_rim_active(True, now=0.0)
+    mgr.set_rim_active(True, now=_RIM_ENGAGE_S)
+    assert not mgr._manual_override
+    assert _name(mgr._current_path) == "rim/formula1_raceboard.json"
+    assert all(_name(p).startswith("rim/") for p in mgr._cycle_paths)
+
+
+def test_a_forced_config_ignores_the_rim():
+    forced = _resolve_config("gt3", "race")
+    mgr = DashboardManager(800, 480, force_config=forced)
+    mgr.update(_racing())
+    mgr.set_rim_active(True, now=0.0)
+    mgr.set_rim_active(True, now=_RIM_ENGAGE_S)
+    assert mgr._current_path == forced
+
+
+def test_rim_state_before_any_telemetry_applies_on_the_first_frame():
+    """A rim already live when the session starts: the first resolved layout
+    is the rim one, not the full one followed by a swap."""
+    mgr = DashboardManager(800, 480)
+    mgr.set_rim_active(True, now=0.0)
+    mgr.set_rim_active(True, now=_RIM_ENGAGE_S)
+    mgr.update(_racing())
+    assert _name(mgr._current_path) == "rim/formula1_raceboard.json"
+
+
+# ── shift lights ─────────────────────────────────────────────────────────────
+
+def _widget_types(mgr):
+    return {type(w).__name__ for w in mgr._current_dashboard._widgets}
+
+
+def test_shift_lights_can_be_switched_off():
+    on = DashboardManager(800, 480)
+    on.update(_racing())
+    assert "ShiftLightsWidget" in _widget_types(on)
+
+    off = DashboardManager(800, 480, show_shift_lights=False)
+    off.update(_racing())
+    types = _widget_types(off)
+    assert "ShiftLightsWidget" not in types
+    assert "GearTileWidget" in types       # everything else still there
+
+
+def test_every_class_a_game_sends_has_a_layout_for_every_session():
+    # FM gained hotlap/qualifying (v0.146.0) with only race + practice
+    # layouts, and with no default.json the screen sat on "Waiting for
+    # telemetry" over a live feed. A missing session borrows a sibling's.
+    from core.dashboard_manager import _resolve_config
+    from core.dashboard_prefs import GAMES
+    missing = [(cls, st) for g in GAMES.values() for cls, _ in g["classes"]
+               for st in ("race", "practice", "qualifying", "hotlap")
+               for rim in (False, True)
+               if _resolve_config(cls, st, rim, {}) is None]
+    assert missing == []

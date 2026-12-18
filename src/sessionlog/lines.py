@@ -2,7 +2,7 @@
 home is SimRacingTelemetry/src/sessionlog/, vendored into the companion by
 sync_shared.py — see the package docstring).
 
-During an F1 session at a mapped track, the dashboard records how far the player
+During a session at a mapped track (F1, Forza Motorsport), the dashboard records how far the player
 drove from the recorded racing line as a per-station **offset profile**
 (signed metres, right of travel +; see core.geometry for the sign convention),
 written to the CSV as ``P`` rows. This module turns those raw profiles into

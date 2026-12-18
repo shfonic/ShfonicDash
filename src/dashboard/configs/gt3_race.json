@@ -1,132 +1,180 @@
 {
-    "name": "GT3 Race",
-    "skin": "hero",
-    "groups": [
-        {
-            "x": 0,
-            "y": 34,
-            "width": 236,
-            "height": 72,
-            "cut": [
-                0,
-                0,
-                30,
-                0
-            ],
-            "fill": false
-        },
-        {
-            "x": 564,
-            "y": 34,
-            "width": 236,
-            "height": 72,
-            "cut": [
-                0,
-                0,
-                0,
-                30
-            ],
-            "fill": false
-        },
-        {
-            "x": 52,
-            "y": 410,
-            "width": 696,
-            "height": 62,
-            "cut": [
-                20,
-                20,
-                20,
-                20
-            ],
-            "fill": false
-        }
-    ],
+    "name": "Tiles · Race",
+    "description": "Delta, gaps ahead and behind, gear, tyres, pedals, sectors, fuel",
+    "skin": "gt",
+    "flag_banner": "header",
     "widgets": [
         {
             "type": "ShiftLightsWidget",
             "x": 0,
-            "y": 0,
+            "y": 8,
             "width": 800,
-            "height": 32,
-            "count": 16
+            "height": 20,
+            "count": 15,
+            "style": "round",
+            "lamp_px": 16,
+            "pitch": 40,
+            "ring": false,
+            "flag_blink": true
         },
         {
-            "type": "PositionWidget",
-            "x": 6,
-            "y": 38,
-            "width": 112,
-            "height": 64,
-            "show_total": true
+            "type": "GTHeaderWidget",
+            "x": 8,
+            "y": 40,
+            "width": 784,
+            "height": 28,
+            "right": [
+                "pos"
+            ],
+            "no_shift_lights": {
+                "y": 8
+            }
         },
         {
-            "type": "LapCounterWidget",
-            "x": 120,
-            "y": 38,
-            "width": 112,
+            "type": "TileWidget",
+            "x": 8,
+            "y": 80,
+            "width": 272,
+            "height": 89,
+            "sources": [
+                "delta"
+            ],
+            "size": 40,
+            "no_shift_lights": {
+                "y": 48,
+                "height": 100
+            }
+        },
+        {
+            "type": "TileWidget",
+            "x": 8,
+            "y": 181,
+            "width": 272,
+            "height": 89,
+            "sources": [
+                "gap_ahead",
+                "last_lap"
+            ],
+            "size": 40,
+            "no_shift_lights": {
+                "y": 160,
+                "height": 100
+            }
+        },
+        {
+            "type": "TileWidget",
+            "x": 8,
+            "y": 282,
+            "width": 272,
+            "height": 90,
+            "sources": [
+                "gap_behind",
+                "theoretical"
+            ],
+            "size": 40,
+            "no_shift_lights": {
+                "y": 272,
+                "height": 100
+            }
+        },
+        {
+            "type": "TileWidget",
+            "x": 288,
+            "y": 80,
+            "width": 224,
+            "height": 68,
+            "sources": [
+                "speed"
+            ],
+            "size": 52,
+            "no_shift_lights": {
+                "y": 48
+            }
+        },
+        {
+            "type": "GearTileWidget",
+            "x": 288,
+            "y": 160,
+            "width": 224,
+            "height": 212,
+            "no_shift_lights": {
+                "y": 128,
+                "height": 244
+            }
+        },
+        {
+            "type": "TyreTileWidget",
+            "x": 520,
+            "y": 80,
+            "width": 272,
+            "height": 216,
+            "cold_temp": 60,
+            "hot_temp": 105,
+            "no_shift_lights": {
+                "y": 48,
+                "height": 248
+            },
+            "size": 34
+        },
+        {
+            "type": "PedalsTileWidget",
+            "x": 520,
+            "y": 308,
+            "width": 272,
             "height": 64
         },
         {
-            "type": "DeltaWidget",
-            "x": 250,
-            "y": 30,
-            "width": 300,
-            "height": 86,
-            "label": "",
-            "valign": "bottom"
+            "type": "SectorTileWidget",
+            "x": 8,
+            "y": 384,
+            "width": 168,
+            "height": 88
         },
         {
-            "type": "LapInfoWidget",
-            "x": 568,
-            "y": 38,
-            "width": 228,
-            "height": 64,
-            "columns": [
-                "best",
+            "type": "TileWidget",
+            "x": 184,
+            "y": 384,
+            "width": 160,
+            "height": 88,
+            "sources": [
                 "lap_time"
+            ],
+            "size": 28
+        },
+        {
+            "type": "TileWidget",
+            "x": 352,
+            "y": 384,
+            "width": 160,
+            "height": 88,
+            "sources": [
+                "best_lap"
+            ],
+            "size": 28
+        },
+        {
+            "type": "TileWidget",
+            "x": 520,
+            "y": 384,
+            "width": 112,
+            "height": 88,
+            "sources": [
+                "fuel",
+                "top_speed"
+            ],
+            "size": 28
+        },
+        {
+            "type": "AidsTileWidget",
+            "x": 640,
+            "y": 384,
+            "width": 152,
+            "height": 88,
+            "fallback": [
+                "remaining",
+                "race_clock",
+                "tyre_wear"
             ]
-        },
-        {
-            "type": "FuelWidget",
-            "x": 0,
-            "y": 114,
-            "width": 240,
-            "height": 64,
-            "show_laps": true
-        },
-        {
-            "type": "TyreCarWidget",
-            "x": 18,
-            "y": 190,
-            "width": 236,
-            "height": 200,
-            "cold_temp": 60,
-            "hot_temp": 105
-        },
-        {
-            "type": "RevArcWidget",
-            "x": 262,
-            "y": 116,
-            "width": 276,
-            "height": 276,
-            "show_scale": false
-        },
-        {
-            "type": "PedalsWidget",
-            "x": 566,
-            "y": 118,
-            "width": 234,
-            "height": 272,
-            "show_values": true,
-            "colour_labels": true,
-            "full_labels": true
-        },
-        {
-            "type": "ProximityWidget",
-            "x": 76,
-            "y": 414,
-            "width": 648,
-            "height": 54
         }
     ]
 }

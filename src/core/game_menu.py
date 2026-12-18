@@ -4,6 +4,9 @@ import threading
 import time
 from datetime import datetime
 
+import contextlib
+import functools
+
 import pygame
 
 from core.flip import flip_pos, flip_surface
@@ -12,7 +15,7 @@ from dashboard.widgets import design_system as DS
 from dashboard.widgets.design_system import (
     BG, PANEL, PANEL2, BORDER, BORDER2,
     TEXT, TEXT2, TEXT3, TEXT4,
-    AMBER, RED, CYAN, MAGENTA, GREEN,
+    AMBER, RED, CYAN, MAGENTA, GREEN, PURPLE,
     _lerp,
 )
 from dashboard.widgets.fonts import load_display, load_ui
@@ -59,6 +62,15 @@ _GAMES = [
         "supports_recording": True,
     },
     {
+        "id": "f1_17",
+        "abbr": "F1 17",
+        "name": "F1 2017",
+        "subtitle": "LEGACY UDP · BETA",
+        "platform": "UDP :20777",
+        "color": PURPLE,
+        "supports_recording": True,
+    },
+    {
         "id": "pcars2",
         "abbr": "PC2",
         "name": "Project CARS 2",
@@ -81,6 +93,11 @@ _GAMES = [
         "subtitle": "",
         "platform": "UDP :5300",
         "color": AMBER,
+        "supports_recording": True,   # FM 2023 only — FM7 sends no track id
+        # Data Out has no session type, so the driver picks it before the
+        # session starts (core/session_picker.py) rather than every FM
+        # session being filed as a race.
+        "asks_session_type": True,
     },
     {
         "id": "gt7",
@@ -126,16 +143,43 @@ _SAVER_VX = 14   # px/sec — wordmark drift speed, keeps it off any one pixel
 _SAVER_VY = 9
 
 
+def _sub_screen(method):
+    """A blocking sub-screen: withdraw the rim's prompt while it owns the hub.
+
+    On the definition rather than at the seven call sites, so a ninth screen
+    declares what it is instead of relying on somebody remembering to wrap
+    the call. The menu loop is not running while one of these is open, so it
+    cannot see a rim event for as long as the screen is up — and a prompt
+    that does nothing is worse than no prompt.
+    """
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        with self._rim_busy():
+            return method(self, *args, **kwargs)
+    return wrapper
+
+
 class GameMenu:
     W, H = 800, 480
 
     def __init__(self, screen: pygame.Surface, config: dict, mock_mode: bool = False,
-                 flip: bool = False, log_server=None, logs_dir: str = ""):
+                 flip: bool = False, log_server=None, logs_dir: str = "",
+                 rim_link=None):
         self._screen     = screen
         self._config     = config
         self._mock       = mock_mode
         self._flip       = flip
         self._log_server = log_server
+        self._rim        = rim_link      # owned by main; may be None
+        self._rim_enabled = bool(config.get("rim_display", False))
+        self._shift_lights = bool(config.get("show_shift_lights", True))
+        # Game chosen by a rim swipe, by id. None means "follow the hub's
+        # own resolution" — an id rather than an index because the enabled
+        # set can change in settings while the menu is open, and because
+        # `_home` arrives on a background thread (an index resolved on
+        # frame 0 would pin the selection to the head of the list and then
+        # override the real last game when it finally loaded).
+        self._rim_pick: str | None = None
         self._logs_dir   = logs_dir
         self._share_logs = config.get("share_logs", False)
         # The SYNC pill (Pythonista companion) is hidden by default — only
@@ -149,6 +193,9 @@ class GameMenu:
         self._pill_down    = False # sync pill currently held?
         self._pill_start   = 0.0   # time.time() when the pill was pressed
         self._record_enabled = config.get("show_record_button", False)  # pill hidden by default
+        # Personal FFB crib sheet — one driver's wheel and platform, so it is
+        # off unless switched on in config.json (see core/wheel_settings.py).
+        self._wheel_enabled = config.get("show_wheel_settings", False)
         self._record_armed = False # RECORD pill toggled — next game launches
                                    # into the track recorder instead of a dash
         self._screensaver_on = config.get("screensaver_enabled", True)
@@ -206,6 +253,13 @@ class GameMenu:
             if (self._share_logs or self._web_mode != "off") \
                     and not self._log_server.running:
                 self._log_server.start(self._logs_dir)
+        if self._rim is not None:
+            # The link outlives the dashboard now, so the menu has to say
+            # what it wants shown — otherwise the rim holds the last frame
+            # of the session it just left: a gear and a delta from a car
+            # that stopped minutes ago.
+            from core.rim_link import RIM_MENU
+            self._rim.set_idle(RIM_MENU)
         try:
             return self._loop()
         finally:
@@ -222,18 +276,44 @@ class GameMenu:
         clock = pygame.time.Clock()
         power_rect = self._power_rect()
         hovered = None
+        # Once after an update with notes worth telling (core/whats_new).
+        if self._maybe_whats_new() == "quit":
+            return None
 
         while True:
             self._refresh_waiting()
+            # Drained every frame, not in the 1 Hz slot above: that is
+            # rate-limited because it does disk I/O, and a START that takes
+            # up to a second to register reads as a broken button.
+            if self._rim is not None:
+                from core.rim_link import EVT_NEXT, EVT_PREV, EVT_START
+                for event in self._rim.poll_events():
+                    if event == EVT_NEXT:
+                        self._rim_step(1)
+                    elif event == EVT_PREV:
+                        self._rim_step(-1)
+                    elif event == EVT_START and self._selected_game():
+                        # Straight through _select, the same funnel the
+                        # on-screen button uses — and it fires rather than
+                        # merely waking the screensaver, because unlike a
+                        # tap on the 7" glass a rim event is unambiguous
+                        # about what the driver meant.
+                        self._last_activity = time.time()
+                        self._record_armed = False
+                        return self._choose(self._selected_game(),
+                                            from_rim=True)
+                self._rim_push()
             sync_rect     = self._sync_rect()
             qr_rect       = self._qr_rect()
             settings_rect = self._settings_rect()
             history_rect  = self._history_rect()
             trophies_rect = self._trophies_rect()
+            wheel_rect    = self._wheel_rect()
+            dashboards_rect = self._dashboards_rect()
             continue_rect = self._continue_rect()
             start_rect    = self._start_rect()
             profile_rect  = self._profile_card_rect()
-            has_game      = bool(self._home and self._home.get("game"))
+            has_game      = self._selected_game() is not None
 
             if (self._screensaver_on and not self._saver_active
                     and time.time() - self._last_activity >= _SCREENSAVER_IDLE_SECONDS):
@@ -268,13 +348,18 @@ class GameMenu:
                     pos = flip_pos(event.pos, self._flip)
                     if has_game and start_rect.collidepoint(pos):
                         self._record_armed = False   # START always drives, never records
-                        return self._select(self._home["game"])
+                        chosen = self._choose(self._selected_game())
+                        if chosen:
+                            return chosen
+                        self._last_activity = time.time()
                     elif continue_rect.collidepoint(pos):
                         picked = self._pick_game()   # blocking SELECT GAME screen
                         if picked == "quit":
                             return None
                         if picked:
-                            return self._select(picked)
+                            chosen = self._choose(picked)
+                            if chosen:
+                                return chosen
                         self._last_activity = time.time()
                     elif profile_rect.collidepoint(pos):
                         if self._open_profile():
@@ -299,6 +384,18 @@ class GameMenu:
                         self._last_activity = time.time()
                     elif trophies_rect.collidepoint(pos):
                         if self._open_trophies():
+                            return None
+                        self._last_activity = time.time()
+                    elif wheel_rect.width and wheel_rect.collidepoint(pos):
+                        if self._open_wheel():
+                            return None
+                        self._last_activity = time.time()
+                    elif dashboards_rect.collidepoint(pos):
+                        if self._open_dashboards():
+                            return None
+                        self._last_activity = time.time()
+                    elif self._version_rect().collidepoint(pos):
+                        if self._show_whats_new() == "quit":
                             return None
                         self._last_activity = time.time()
                     elif (self._milestone
@@ -334,6 +431,10 @@ class GameMenu:
                         hovered = "_history"
                     elif trophies_rect.collidepoint(pos):
                         hovered = "_trophies"
+                    elif wheel_rect.width and wheel_rect.collidepoint(pos):
+                        hovered = "_wheel"
+                    elif dashboards_rect.collidepoint(pos):
+                        hovered = "_dashboards"
                     elif (self._milestone
                           and self._milestone_rect().collidepoint(pos)):
                         hovered = "_milestone"
@@ -357,6 +458,7 @@ class GameMenu:
             pygame.display.flip()
             clock.tick(30)
 
+    @_sub_screen
     def _pick_game(self):
         """Blocking SELECT GAME screen (the full game grid + RECORD arming).
         Returns the chosen game dict, None to go back to home, or "quit"."""
@@ -429,6 +531,30 @@ class GameMenu:
         self._config["share_logs"] = self._share_logs
         config_store.save(self._config)
 
+    def _choose(self, game: dict, from_rim: bool = False):
+        """`_select`, after asking the session type of a game that does not
+        report one. A START from the rim uses the last choice — the wheel has
+        no room for a picker. Record mode is not a session, so never asks.
+        Returns None when the driver backs out of the picker."""
+        from core import config_store
+        session_type = None
+        if game.get("asks_session_type") and not self._record_armed:
+            if from_rim:
+                session_type = config_store.session_choice(self._config, game["id"])
+            else:
+                session_type = self._pick_session(game)
+                if session_type is None:
+                    return None
+        game_id, kwargs = self._select(game)
+        kwargs["session_type"] = session_type
+        return game_id, kwargs
+
+    @_sub_screen
+    def _pick_session(self, game: dict):
+        from core.session_picker import choose_session
+        return choose_session(self._screen, game, self._config,
+                              holding=False, flip=self._flip)
+
     def _select(self, game: dict) -> tuple[str, dict]:
         from core import config_store
         # Remember the last game the driver actually chose (home tile source of
@@ -467,7 +593,10 @@ class GameMenu:
     # Home bottom pill row: TROPHIES · HISTORY · SETTINGS, centred as a group.
     # (PROFILE is now the driver-profile card; RECORD lives on the picker.)
     def _pill_keys(self) -> list:
-        return ["_trophies", "_history", "_settings"]
+        keys = ["_trophies", "_history", "_dashboards", "_settings"]
+        if self._wheel_enabled:
+            keys.insert(3, "_wheel")     # left of SETTINGS; the row re-centres
+        return keys
 
     def _pill_row_rect(self, key: str) -> pygame.Rect:
         keys = self._pill_keys()
@@ -483,6 +612,15 @@ class GameMenu:
 
     def _settings_rect(self) -> pygame.Rect:
         return self._pill_row_rect("_settings")
+
+    def _dashboards_rect(self) -> pygame.Rect:
+        return self._pill_row_rect("_dashboards")
+
+    def _wheel_rect(self) -> pygame.Rect:
+        """WHEEL pill — zero-width (hidden) unless the crib sheet is on."""
+        if not self._wheel_enabled:
+            return pygame.Rect(0, 0, 0, 0)
+        return self._pill_row_rect("_wheel")
 
     def _sync_rect(self) -> pygame.Rect:
         """Bounds of the top-left sync pill; width depends on current state.
@@ -509,6 +647,93 @@ class GameMenu:
         w = 12 + 16 + 8 + self._font_exit.size("COMPANION")[0] + 12
         power = self._power_rect()
         return pygame.Rect(power.x - 10 - w, 16, w, 32)
+
+    def _rim_games(self) -> list:
+        """The games the rim can offer, in the order its swipes walk them.
+
+        Deliberately `_enabled_games()` — the same list the picker grid
+        draws — so enabling a game in settings adds it to the wheel with no
+        firmware change. The rim holds no game table of its own: it sends
+        "swiped", the Pi moves the selection and sends back a new card.
+        """
+        return self._enabled_games()
+
+    def _selected_game(self):
+        """The game START launches, from either screen, or None.
+
+        One selection, two displays: the rim's swipes move the same thing
+        the hub's CONTINUE WITH card shows, so the two can never disagree
+        about what is about to happen. Until the driver swipes, the hub's
+        own resolution (last selected, else last driven) stands.
+        """
+        games = self._rim_games()
+        if self._rim_pick:
+            for game in games:
+                if game["id"] == self._rim_pick:
+                    return game
+            self._rim_pick = None       # disabled in settings while we sat here
+        return self._home.get("game") if self._home else None
+
+    def _rim_step(self, delta: int) -> None:
+        games = self._rim_games()
+        if not games:
+            return
+        ids = [g["id"] for g in games]
+        current = self._selected_game()
+        if current is None or current["id"] not in ids:
+            # Nothing chosen yet (no history, or still loading): the first
+            # swipe wakes the carousel at the head of the list rather than
+            # one step past a position that was never shown.
+            self._rim_pick = ids[0]
+            return
+        self._rim_pick = ids[(ids.index(current["id"]) + delta) % len(ids)]
+
+    def _rim_push(self, busy: bool = False) -> None:
+        """Send the card the rim should show. Sticky and idempotent."""
+        if self._rim is None:
+            return
+        from core.rim_link import UI_BUSY, UI_START
+        game = self._selected_game()
+        if game is None:
+            self._rim.set_ui(UI_BUSY, "NO GAME", "")
+            return
+        self._rim.set_ui(UI_BUSY if busy else UI_START, game["name"],
+                         "" if busy else "HOLD TO START", game["color"])
+
+    @contextlib.contextmanager
+    def _rim_busy(self):
+        """Withdraw the prompt while a blocking sub-screen owns the hub.
+
+        Settings, history, trophies, the picker and the power menu each run
+        their own loop, during which the menu cannot see an event for as
+        long as that screen is open. A prompt that does nothing is worse
+        than no prompt — and the stale-drop on the other end means a press
+        made here is discarded rather than firing on the way out.
+        """
+        self._rim_push(busy=True)
+        try:
+            yield
+        finally:
+            self._rim_push()
+
+    def _rim_rect(self) -> pygame.Rect:
+        """RIM pill — zero-width (hidden) unless the rim is switched on.
+
+        Placed relative to the SYNC pill rather than at a fixed x, because
+        that pill's width grows with the server URL and a waiting-file
+        count. Lands at x=12 when SYNC is hidden (the default) and just
+        right of it when it is not — either way clear of the centred title
+        and of the crowded right-hand side.
+
+        A pill for hardware you do not own is noise, which is the same rule
+        the SYNC and WHEEL pills follow.
+        """
+        if not self._rim_enabled:
+            return pygame.Rect(0, 0, 0, 0)
+        sync = self._sync_rect()
+        x = (sync.right + 10) if sync.width else 12
+        w = 12 + 8 + 6 + self._font_exit.size("RIM")[0] + 12
+        return pygame.Rect(x, 16, w, 32)
 
     def _power_rect(self) -> pygame.Rect:
         """Bounds of the top-right power button."""
@@ -548,6 +773,7 @@ class GameMenu:
         self._draw_header()
         self._draw_sync_pill(sync_rect, hovered == "_sync")
         self._draw_qr_pill(self._qr_rect(), hovered == "_qr")
+        self._draw_rim_pill(self._rim_rect())
         self._draw_power_icon(power_rect, hovered == "_power")
         self._draw_continue_tile(hovered)
         self._draw_profile_card(hovered == "_profile")
@@ -556,6 +782,10 @@ class GameMenu:
         self._draw_pill_btn(self._settings_rect(), "SETTINGS", hovered == "_settings")
         self._draw_pill_btn(self._history_rect(), "HISTORY", hovered == "_history")
         self._draw_pill_btn(self._trophies_rect(), "TROPHIES", hovered == "_trophies")
+        self._draw_pill_btn(self._dashboards_rect(), "DASHBOARDS",
+                            hovered == "_dashboards")
+        if self._wheel_enabled:
+            self._draw_pill_btn(self._wheel_rect(), "WHEEL", hovered == "_wheel")
         self._draw_version()
 
     def _draw_picker(self, buttons, back_rect, record_rect, hovered):
@@ -578,7 +808,7 @@ class GameMenu:
         """Left hero card: the last driven game + a big START button, or a
         'choose a game' prompt when there's no (enabled) history yet."""
         rect = self._continue_rect()
-        game = self._home["game"] if self._home else None
+        game = self._selected_game()
         active = hovered in ("_continue", "_start")
         _chamfer(self._screen, rect, BORDER2 if active else BORDER,
                  (0, 0, 30, 0))
@@ -600,14 +830,29 @@ class GameMenu:
                          border_top_left_radius=16, border_bottom_left_radius=16)
         self._screen.blit(self._font_detail.render("CONTINUE WITH", True, TEXT3),
                           (rect.x + 26, rect.y + 16))
-        self._screen.blit(self._font_tile_abbr.render(game["abbr"], True, color),
-                          (rect.x + 24, rect.y + 34))
+        # The name column starts clear of the abbreviation rather than at a
+        # fixed offset. "F1 17" is more than twice the width of "F1" and ran
+        # straight into the name; "PC2" and "GT7" cleared it by ten pixels,
+        # which still reads as bunched. A short abbreviation keeps the
+        # original column, so the common case is unchanged.
+        abbr = self._font_tile_abbr.render(game["abbr"], True, color)
+        self._screen.blit(abbr, (rect.x + 24, rect.y + 34))
+        text_x = max(rect.x + 108, rect.x + 24 + abbr.get_width() + 20)
         self._screen.blit(self._font_name.render(game["name"], True, TEXT),
-                          (rect.x + 108, rect.y + 40))
-        when = self._home.get("when") or ""
+                          (text_x, rect.y + 40))
+        # The date belongs to the game the *hub* resolved. A rim swipe can
+        # move the card onto a different game, and carrying that date across
+        # would date one game's session to another.
+        home = (self._home or {}).get("game")
+        same = bool(home) and home["id"] == game["id"]
+        when = ((self._home or {}).get("when") or "") if same else ""
         sub = game["platform"] + (f"  ·  {when}" if when else "")
-        self._screen.blit(self._font_sub.render(sub, True, TEXT3),
-                          (rect.x + 108, rect.y + 68))
+        # Trim trailing "·" segments to fit: Forza Horizon's platform line
+        # alone ("FH4 / FH5 / FH6 · UDP :5301") plus a timestamp overran the
+        # card and drew across the driver-profile card beside it.
+        self._screen.blit(self._fit_text(self._font_sub, sub,
+                                         rect.right - 20 - text_x, TEXT3),
+                          (text_x, rect.y + 68))
         # START
         srect = self._start_rect()
         sbg = _lerp(color, TEXT, 0.12) if hovered == "_start" else color
@@ -808,6 +1053,7 @@ class GameMenu:
         lbl = self._font_exit.render("COMPANION", True, TEXT2 if hovered else TEXT4)
         self._screen.blit(lbl, (gx + s + 8, rect.centery - lbl.get_height() // 2))
 
+    @_sub_screen
     def _show_companion_qr(self):
         """Full-screen pairing QR for the web companion (reuses the settings
         overlay's modal). Starts the server if it isn't up yet."""
@@ -834,6 +1080,31 @@ class GameMenu:
             finally:
                 self._log_server.end_setup()
         self._last_activity = time.time()
+
+    def _draw_rim_pill(self, rect: pygame.Rect) -> None:
+        """A ring and a dot, in the SYNC pill's vocabulary: green when the
+        rim is actually connected, dim when it is switched on but absent.
+
+        Dim-but-present IS the diagnostic value — "I plugged it in, is it
+        seen?" — which is why the pill follows the setting rather than the
+        connection. Drawn geometry, not a glyph, like the RECORD dot.
+
+        Reads `RimLink.connected` directly and polls nothing: the link
+        thread already maintains that flag while it retries every two
+        seconds. `_refresh_waiting` is rate-limited because it does disk
+        I/O; this is a bool, and wrapping it in a timer out of sympathy
+        would only add lag.
+        """
+        if not rect.width:
+            return
+        on = self._rim is not None and getattr(self._rim, "connected", False)
+        r = rect.height // 2
+        pygame.draw.rect(self._screen, GREEN if on else BORDER, rect,
+                         width=1, border_radius=r)
+        pygame.draw.circle(self._screen, GREEN if on else TEXT4,
+                           (rect.x + 14, rect.centery), 4)
+        label = self._font_exit.render("RIM", True, TEXT if on else TEXT4)
+        self._screen.blit(label, (rect.x + 24, rect.centery - label.get_height() // 2))
 
     def _draw_power_icon(self, rect: pygame.Rect, hovered: bool):
         """Top-right power button — opens the DISMISS / QUIT / SHUTDOWN modal.
@@ -870,6 +1141,7 @@ class GameMenu:
                          border_radius=t // 2)
         return pygame.transform.smoothscale(surf, (size, size))
 
+    @_sub_screen
     def _power_menu(self) -> str:
         """Modal power sheet. Returns 'dismiss', 'quit' or 'shutdown'."""
         clock  = pygame.time.Clock()
@@ -1040,6 +1312,7 @@ class GameMenu:
         label = self._font_exit.render(text, True, TEXT3 if active else TEXT4)
         self._screen.blit(label, label.get_rect(center=rect.center))
 
+    @_sub_screen
     def _open_profile(self) -> bool:
         """Open the driver profile. Returns True on window close."""
         from core.profile_browser import ProfileBrowser
@@ -1047,6 +1320,7 @@ class GameMenu:
                                 flip=self._flip).run()
         return result == "quit"
 
+    @_sub_screen
     def _open_trophies(self) -> bool:
         """Open the badge gallery. Returns True on window close."""
         from core.trophies_browser import TrophiesBrowser
@@ -1058,6 +1332,29 @@ class GameMenu:
             self._scan_milestone()
         return result == "quit"
 
+    @_sub_screen
+    def _open_wheel(self) -> bool:
+        """Open the wheel-settings crib sheet. Returns True on window close."""
+        from core.wheel_browser import WheelBrowser
+        return WheelBrowser(self._screen, self._config,
+                            flip=self._flip).run() == "quit"
+
+    @_sub_screen
+    def _open_dashboards(self) -> bool:
+        """Open the per-game layout picker. Returns True on window close.
+
+        Starts on the game START would launch — the one you are most likely
+        about to set up for."""
+        from core.dashboards_browser import DashboardsBrowser
+        current = self._selected_game()
+        return DashboardsBrowser(
+            self._screen, self._config,
+            games=[{"id": g["id"], "name": g["name"], "color": g["color"]}
+                   for g in self._enabled_games()],
+            start_game=current["id"] if current else "",
+            flip=self._flip).run() == "quit"
+
+    @_sub_screen
     def _open_history(self, open_file: str | None = None) -> bool:
         """Open the session history browser. Returns True on window close."""
         from core.history_browser import HistoryBrowser
@@ -1294,10 +1591,52 @@ class GameMenu:
             pygame.draw.rect(s, c, pygame.Rect(cx - 8, cy + 7, 16, 4),
                              border_radius=1)                   # base
 
-    def _draw_version(self):
+    def _version_label(self) -> str:
         from version import __version__
-        surf = self._font_detail.render(f"v{__version__}", True, TEXT4)
+        from core import whats_new
+        notes = whats_new.pending({"whats_new_seen": "0.0.0"}, __version__, True)
+        # The label doubles as the way back to the notes, when there are any.
+        return f"v{__version__} · WHAT'S NEW" if notes else f"v{__version__}"
+
+    def _version_rect(self) -> pygame.Rect:
+        w, h = self._font_detail.size(self._version_label())
+        return pygame.Rect(self.W // 2 - w // 2 - 12, 468 - h // 2 - 6, w + 24, h + 12)
+
+    def _draw_version(self):
+        surf = self._font_detail.render(self._version_label(), True, TEXT4)
         self._screen.blit(surf, surf.get_rect(center=(self.W // 2, 468)))
+
+    def _maybe_whats_new(self) -> str | None:
+        """The what's-new card, if this version has unseen notes. A fresh
+        install records the version as seen without showing anything."""
+        from version import __version__
+        from core import whats_new
+        notes = whats_new.pending(self._config, __version__,
+                                  whats_new.has_history(self._logs_dir))
+        if self._config.get(whats_new.SEEN_KEY) != __version__:
+            whats_new.mark_seen(self._config, __version__)
+        if not notes:
+            return None
+        return self._run_whats_new(notes)
+
+    def _show_whats_new(self) -> str | None:
+        """Reopen the latest notes (the version label)."""
+        from version import __version__
+        from core import whats_new
+        notes = whats_new.pending({"whats_new_seen": "0.0.0"}, __version__, True)
+        return self._run_whats_new(notes[:1]) if notes else None
+
+    @_sub_screen
+    def _run_whats_new(self, notes: list) -> str | None:
+        from core import whats_new
+        result = whats_new.run_card(self._screen, notes, self._flip)
+        if result == "quit":
+            return "quit"
+        if result == "action" and any(n.get("action") == "dashboards" for n in notes):
+            if self._open_dashboards():
+                return "quit"
+        self._last_activity = time.time()
+        return None
 
     def _draw_screensaver(self, elapsed: float):
         """Dark idle screen — the menu is often left on-screen for long
@@ -1322,6 +1661,7 @@ class GameMenu:
             pos = period - pos
         return int(lo + pos)
 
+    @_sub_screen
     def _open_settings(self, start_tab: str = "display") -> bool:
         """Open the settings overlay. Returns True if the user chose to quit.
 
@@ -1428,6 +1768,8 @@ class GameMenu:
             debrief_enabled=cfg.get("debrief_enabled", True),
             screensaver_enabled=cfg.get("screensaver_enabled", True),
             record_button_enabled=self._record_enabled,
+            rim_display=self._rim_enabled,
+            show_shift_lights=self._shift_lights,
             show_sync_button=self._show_sync,
             web_app_mode=web_mode,
             on_web_mode_change=_on_web_mode,
@@ -1454,6 +1796,20 @@ class GameMenu:
             elif not want and self._log_server.running:
                 self._log_server.stop()
 
+        # Reconcile the rim the same way, and for the same reason: the link
+        # object always exists, so switching the feature on or off is
+        # starting or stopping its thread. Only reachable from the menu
+        # (the DATA tab is menu-only), which is also the only place it can
+        # take effect — mid-session the App holds the same object but has
+        # no reason to be changing hardware.
+        self._rim_enabled = result.get("rim_display", self._rim_enabled)
+        self._shift_lights = result.get("show_shift_lights", self._shift_lights)
+        if self._rim is not None:
+            if self._rim_enabled and not self._rim.running:
+                self._rim.start()
+            elif not self._rim_enabled and self._rim.running:
+                self._rim.stop()
+
         apply_theme(result["theme"])
         apply_accent_mode(result["accent_mode"])
         set_unit_system(result["units"])
@@ -1462,6 +1818,9 @@ class GameMenu:
         cfg["flip"]            = result["flip"]
         cfg["accent_mode"]     = result["accent_mode"]
         cfg["units"]           = result["units"]
+        # Set live by the TEMPERATURE row as it was tapped; saved here.
+        from dashboard.widgets.units import get_temp_unit
+        cfg["temp_unit"]       = get_temp_unit()
         cfg["share_logs"]        = result["share_logs"]
         cfg["share_window_days"] = result["share_window_days"]
         cfg.pop("log_retention_days", None)   # migrated to share_window_days
@@ -1469,6 +1828,8 @@ class GameMenu:
         cfg["debrief_enabled"]      = result["debrief_enabled"]
         cfg["screensaver_enabled"]  = result["screensaver_enabled"]
         cfg["show_record_button"]   = result["record_button_enabled"]
+        cfg["rim_display"]          = self._rim_enabled
+        cfg["show_shift_lights"]    = self._shift_lights
         cfg["show_sync_button"]     = result["show_sync_button"]
         cfg["web_app_mode"]         = result.get("web_app_mode", "menu")
         cfg["enabled_games"]        = result["enabled_games"]

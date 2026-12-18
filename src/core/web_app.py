@@ -96,7 +96,8 @@ _BADGE_CLASS = {
     "hotlap": "b-hotlap", "sprint_qualifying": "b-quali",
 }
 _GAME_ABBR = {
-    "f1_25": "F1 25", "pcars2": "PC2", "fh6": "FORZA H", "fm": "FORZA M",
+    "f1_25": "F1 25", "f1_17": "F1 2017", "pcars2": "PC2",
+    "fh6": "FORZA H", "fm": "FORZA M",
     "acc": "ACC", "ac": "AC", "gt7": "GT7",
 }
 _RACE_TYPES = ("race", "sprint")
@@ -457,6 +458,15 @@ footer.foot{color:var(--text4);font-size:11px;text-align:center;margin-top:22px;
 .exl{display:block;font-size:13px;font-weight:600}
 .exh{display:block;color:var(--text3);font-size:11px;line-height:1.45;margin-top:3px}
 .nmark{color:var(--text3);font-size:12px}
+table.wheel td{white-space:nowrap}
+table.wheel .wname{white-space:normal;min-width:200px}
+.wname span{margin-left:8px}
+.wslot{display:inline-block;min-width:20px;padding:1px 5px;border-radius:4px;
+  background:var(--green);color:var(--bg);font-size:11px;font-weight:700;text-align:center}
+.wslot.off{background:none;border:1px solid var(--border);color:var(--text4)}
+.wmark{color:var(--amber);font-size:10px;letter-spacing:.08em;font-weight:600}
+.wfav{color:var(--amber);font-size:12px}
+.wnote{color:var(--text4);font-size:11px;margin-top:3px;white-space:normal}
 .exchip{display:inline-block;border:1px solid var(--text3);color:var(--text3);
   border-radius:4px;padding:2px 6px;font-size:10px;letter-spacing:.1em;font-weight:600}
 .savedbanner{margin:0 0 14px;padding:11px 14px;border-radius:var(--rad);
@@ -956,8 +966,104 @@ def render_home(logs_dir: str) -> str:
              '<div class=ts>Review every session</div></a>'
              '<a class=dh-tile href="/app/tracks">'
              '<div class=ti>&#127937; Tracks</div>'
-             '<div class=ts>Circuit maps</div></a></div>')
+             '<div class=ts>Circuit maps</div></a>'
+             + (_wheel_tile() or "") + '</div>')
     return render_shell("Profile", body, "home")
+
+
+def _wheel_enabled() -> bool:
+    """The crib sheet is one driver's wheel on one platform — opt-in, and
+    invisible to everyone else. Same `show_wheel_settings` flag the Pi reads.
+
+    Note the config is the *host's*: on the Pi-served companion that is the
+    dashboard's own config.json, so the sheet mirrors what the Pi shows. The
+    offline PWA carries its own config (only the driver profile syncs), so the
+    tile simply never appears there.
+    """
+    try:
+        from core import config_store
+        return bool(config_store.load().get("show_wheel_settings", False))
+    except Exception:
+        return False
+
+
+def _wheel_tile() -> str:
+    if not _wheel_enabled():
+        return ""
+    return ('<a class=dh-tile href="/app/wheel">'
+            '<div class=ti>&#127900; Wheel</div>'
+            '<div class=ts>Force-feedback settings</div></a>')
+
+
+def render_wheel() -> str:
+    """The wheel FFB crib sheet — the phone mirror of the Pi's WHEEL screen.
+
+    Read-only on purpose. Slots are claimed on the Pi, in the cockpit, at the
+    moment you actually save a profile to the wheel; this is for reading the
+    numbers off while you type them in, and for checking what is on the wheel
+    when you are nowhere near it.
+    """
+    from core import config_store, wheel_settings
+    if not _wheel_enabled():
+        return render_shell("Wheel", '<p class=empty>The wheel settings sheet '
+                            'is switched off.</p>')
+    cfg = config_store.load()
+    rows = wheel_settings.games(cfg)
+    fields = wheel_settings.fields()
+    m = wheel_settings.meta()
+
+    def _table(group):
+        head = "".join(f"<th>{_esc(label)}</th>" for _, label in fields)
+        body = ""
+        for r in group:
+            marks = ""
+            if r["custom"]:
+                marks = '<span class=wmark>MINE</span>'
+            elif r["overridden"]:
+                marks = '<span class=wmark>EDITED</span>'
+            slot = (f'<span class=wslot>{r["slot"]}</span>' if r["slot"]
+                    else '<span class="wslot off">&ndash;</span>')
+            note = (f'<div class=wnote>{_esc(r["note"])}</div>'
+                    if r["note"] else "")
+            # The star carries into the on-the-wheel table too, where the
+            # section heading no longer says whose game it is.
+            star = ('<span class=wfav title="One of my games">&#9733;</span>'
+                    if r["favourite"] else "")
+            cells = "".join(f'<td>{_esc(r.get(k) or "—")}</td>' for k, _ in fields)
+            body += (f'<tr><td class=wname>{slot}<span>{_esc(r["name"])}'
+                     f'{star}{marks}</span>{note}</td>{cells}</tr>')
+        return ('<div class=tablewrap><table class="laps wheel">'
+                f'<thead><tr><th>Game</th>{head}</tr></thead>'
+                f'<tbody>{body}</tbody></table></div>')
+
+    mine = [r for r in rows if r["favourite"] and not r["slot"]]
+    others = [r for r in rows if not r["favourite"] and not r["slot"]]
+    on_wheel = [r for r in rows if r["slot"]]
+    body = f'<h1 class=page>Wheel settings</h1>'
+    sub = "  ·  ".join(b for b in (m.get("wheel"), m.get("platform")) if b)
+    if sub:
+        body += f'<p class=muted style="margin:-6px 0 18px">{_esc(sub)}</p>'
+    if on_wheel:
+        body += ('<div class="sec first"><p class=label>On the wheel — '
+                 f'{len(on_wheel)} of {wheel_settings.SLOTS} slots</p>'
+                 + _table(on_wheel) + '</div>')
+    if mine:
+        body += ('<div class="sec' + ('' if on_wheel else ' first') + '">'
+                 '<p class=label>My games — set up by hand</p>'
+                 + _table(mine) + '</div>')
+    if others:
+        # Starred nothing? Then this is the single old list under its old
+        # heading — favourites cost a driver who ignores them nothing.
+        label = "Every other game" if mine else "Set up by hand"
+        body += (f'<div class=sec><p class=label>{label}</p>'
+                 + _table(others) + '</div>')
+    if m.get("source"):
+        body += (f'<div class=sec><p class=muted style="font-size:11px">'
+                 f'Published figures from the manufacturer'
+                 f'{" (" + _esc(m["captured"]) + ")" if m.get("captured") else ""}'
+                 f', with local corrections. Slots are claimed on the '
+                 f'dashboard.</p></div>')
+    return render_shell("Wheel", body, "home")
 
 
 def _dh_latest(logs_dir, rows) -> str:
@@ -2840,14 +2946,14 @@ def _track_name_ok(fname: str) -> bool:
     return bool(_TRACK_FILE_RE.match(fname))
 
 
-def render_tracks(tracks_dir: str) -> str:
-    """List the recorded track maps, each tapping through to the map editor."""
+def _load_track_maps(tracks_dir: str) -> list:
+    """Every readable map in `tracks_dir` as `(filename, dict)`, sorted."""
     import json
-    rows = []
+    out = []
     try:
         names = sorted(os.listdir(tracks_dir)) if tracks_dir else []
     except OSError:
-        names = []
+        return out
     for fname in names:
         if fname == "index.json" or not _track_name_ok(fname):
             continue
@@ -2856,18 +2962,65 @@ def render_tracks(tracks_dir: str) -> str:
                 tm = json.load(f)
         except (OSError, ValueError):
             continue
-        if not isinstance(tm, dict):
-            continue
-        classes = sorted((tm.get("lines") or {}).keys())
-        secs = len(tm.get("sections") or [])
-        name = tm.get("track") or fname
-        meta = " · ".join(x for x in (
-            _GAME_ABBR.get(tm.get("game"), tm.get("game", "")),
-            f'{secs} section{"s" if secs != 1 else ""}' if secs else "",
-            f'{len(classes)} class{"es" if len(classes) != 1 else ""}' if classes else "",
-            "PIT" if tm.get("pit_lane") else "") if x)
+        if isinstance(tm, dict):
+            out.append((fname, tm))
+    return out
+
+
+def _track_meta(tm: dict, with_game: bool = True) -> str:
+    classes = sorted((tm.get("lines") or {}).keys())
+    secs = len(tm.get("sections") or [])
+    parts = [
+        _GAME_ABBR.get(tm.get("game"), tm.get("game", "")) if with_game else "",
+        f'{secs} section{"s" if secs != 1 else ""}' if secs else "",
+        f'{len(classes)} class{"es" if len(classes) != 1 else ""}' if classes else "",
+        "PIT" if tm.get("pit_lane") else "",
+    ]
+    return " · ".join(x for x in parts if x)
+
+
+def _group_tracks(tracks_dir: str) -> list:
+    """Maps grouped by circuit: `[(circuit_name, [(filename, map), …]), …]`.
+
+    Grouped by the circuit's own name rather than the filename, because the
+    filename carries the game and the whole point is that one circuit can now
+    be recorded under several.
+    """
+    groups = {}
+    for fname, tm in _load_track_maps(tracks_dir):
+        name = (tm.get("track") or fname).strip()
+        groups.setdefault(name, []).append((fname, tm))
+    for maps in groups.values():
+        maps.sort(key=lambda fm: (fm[1].get("game") or "", fm[0]))
+    return sorted(groups.items(), key=lambda kv: kv[0].lower())
+
+
+def render_tracks(tracks_dir: str) -> str:
+    """List the recorded circuits, each tapping through to its map.
+
+    One row per **circuit**, not per file. A circuit can be recorded under more
+    than one game — adopting an F1 25 map for F1 2017 is a supported move, and
+    the two maps are deliberately separate files so either can be re-driven
+    without disturbing the other. Listing them flat would show the same circuit
+    twice with nothing but a small grey game tag to tell them apart.
+
+    A circuit with a single map still goes straight to the editor: a sub-page
+    listing one row is a tap that teaches nothing.
+    """
+    rows = []
+    for name, maps in _group_tracks(tracks_dir):
+        if len(maps) == 1:
+            fname, tm = maps[0]
+            href = f"/app/track/{_esc(fname)}/map"
+            meta = _track_meta(tm)
+        else:
+            href = "/app/tracks/" + _url(name)
+            games = " · ".join(
+                _GAME_ABBR.get(tm.get("game"), tm.get("game", "?"))
+                for _f, tm in maps)
+            meta = f"{len(maps)} maps  ·  {games}"
         rows.append(
-            f'<a class=trow href="/app/track/{_esc(fname)}/map">'
+            f'<a class=trow href="{href}">'
             f'<div class=tc><div class=tn>{_esc(name)}</div>'
             f'<div class=tmeta>{_esc(meta)}</div></div>'
             f'<span class=chev style="color:var(--amber);font-family:var(--mono);font-size:20px">&#8250;</span></a>')
@@ -2877,8 +3030,41 @@ def render_tracks(tracks_dir: str) -> str:
              '(SELECT GAME → RECORD).</p>')
     body += ('<div class=card><p class=label>About</p><p class=muted>Tap a track to '
              'open the map editor — label corners, group complexes and edit notes, '
-             'then <b>Save</b> writes it straight back to your Shfonic Dash.</p></div>')
+             'then <b>Save</b> writes it straight back to your Shfonic Dash. A '
+             'circuit recorded in more than one game lists each game separately: '
+             'the layouts may differ, which is exactly why they are kept apart.</p></div>')
     return render_shell("Tracks", body, "tracks")
+
+
+def render_track_group(tracks_dir: str, circuit: str) -> str | None:
+    """One circuit, split by the game each map was recorded for.
+
+    Returns None when no map carries that circuit name, so the caller can 404
+    rather than render an empty page.
+    """
+    maps = dict(_group_tracks(tracks_dir)).get((circuit or "").strip())
+    if not maps:
+        return None
+    rows = []
+    for fname, tm in maps:
+        game = _GAME_ABBR.get(tm.get("game"), tm.get("game", "?"))
+        length = tm.get("game_track_length_m")
+        meta = _track_meta(tm, with_game=False)
+        if length:
+            meta = " · ".join(x for x in (f"{float(length):,.0f} m", meta) if x)
+        rows.append(
+            f'<a class=trow href="/app/track/{_esc(fname)}/map">'
+            f'<div class=tc><div class=tn>{_esc(game)}</div>'
+            f'<div class=tmeta>{_esc(meta or fname)}</div></div>'
+            f'<span class=chev style="color:var(--amber);font-family:var(--mono);font-size:20px">&#8250;</span></a>')
+    body = (f'<a class=back href="/app/tracks">&#8249; Tracks</a>'
+            f'<h1 class=page>{_esc(circuit)}</h1>')
+    body += "".join(rows)
+    body += ('<div class=card><p class=label>Why more than one?</p><p class=muted>'
+             'The same circuit recorded in different games is kept as separate '
+             'maps, because the layout may not be the same — circuits get '
+             'reprofiled between titles. Each is edited on its own.</p></div>')
+    return render_shell(circuit, body, "tracks")
 
 
 def render_track_viewer(tracks_dir: str, filename: str) -> str | None:

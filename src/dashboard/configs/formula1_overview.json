@@ -1,5 +1,6 @@
 {
-    "name": "F1 Overview",
+    "name": "Cockpit · Track Map",
+    "description": "Full track map, corner-ahead mini-map and spotter radar",
     "widgets": [
         { "type": "LapInfoWidget",     "x": 0,   "y": 0,   "width": 800, "height": 64 },
         { "type": "TrackMapWidget",    "x": 0,   "y": 68,  "width": 400, "height": 300 },

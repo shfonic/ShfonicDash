@@ -43,16 +43,25 @@ class TyreCarWidget(Widget):
         show_compound         compound pill beneath the car (default true).
         show_pressure         pressure under each temperature (default false —
                               four extra numbers crowd the corners badly).
+        show_brake_temps      brake temperature under each corner's heat arc,
+                              coloured over brake_cold / brake_hot. Hidden per
+                              corner while the source reports 0 (not provided).
     """
 
     def __init__(self, x: int, y: int, width: int, height: int,
                  cold_temp: float = 70.0, hot_temp: float = 115.0,
-                 show_compound: bool = True, show_pressure: bool = False):
+                 show_compound: bool = True, show_pressure: bool = False,
+                 show_brake_temps: bool = False,
+                 brake_cold: float = 300.0, brake_hot: float = 1000.0):
         super().__init__(x, y, width, height)
         self._cold = float(cold_temp)
         self._hot = float(hot_temp)
         self._show_compound = bool(show_compound)
         self._show_pressure = bool(show_pressure)
+        self._show_brakes = bool(show_brake_temps)
+        self._brake_cold = float(brake_cold)
+        self._brake_hot = float(brake_hot)
+        self._brakes = [0.0] * 4
 
         self._temps = [0.0] * 4
         self._pressures = [0.0] * 4
@@ -67,6 +76,8 @@ class TyreCarWidget(Widget):
         press = getattr(telemetry, 'tyre_pressure', None) or (0.0,) * 4
         self._temps = [float(t) for t in temps[:4]]
         self._pressures = [float(p) for p in press[:4]]
+        brakes = getattr(telemetry, 'brake_temp', None) or (0.0,) * 4
+        self._brakes = [float(b) for b in brakes[:4]]
         self._compound = str(getattr(telemetry, 'tyre_compound', '') or '')
 
     def draw(self, surface: pygame.Surface) -> None:
@@ -152,6 +163,17 @@ class TyreCarWidget(Widget):
 
         self._draw_heat_arc(surface, cx, cy + int(body.height * 0.11),
                             int(body.width * 0.085), temp, colour)
+
+        brake = self._brakes[index]
+        if self._show_brakes and brake > 0:
+            # "B" prefix: a second bare number per corner would be read as a
+            # second tyre reading. Brake discs live at a different scale
+            # (hundreds of degrees), so they get their own thresholds.
+            b_colour = DS.temp_color(brake, self._brake_cold, self._brake_hot)
+            txt = self._lbl_font.render(
+                f'B {units.convert_temp(brake):.0f}°', True, b_colour)
+            surface.blit(txt, txt.get_rect(
+                center=(cx, cy + int(body.height * 0.215))))
 
     def _draw_heat_arc(self, surface, cx, cy, radius, temp, colour) -> None:
         """A shallow arc under the reading, filling left→right with heat.

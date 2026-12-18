@@ -33,6 +33,12 @@ log = logging.getLogger("summary")
 _DRIVE_SPEED_KMH = 30.0
 _DRIVE_FRAMES    = 15          # consecutive frames (~0.5 s at 30 fps)
 
+# END SESSION button (allow_end cards only) — two-tap, like the history
+# browser's DELETE: the whole card is a dismiss target, so a single tap here
+# would end a session every time a cockpit bump landed near the corner.
+_END_LABEL   = "END SESSION"
+_END_CONFIRM = "CONFIRM END?"
+
 
 class DriveAwayDetector:
     """Dismiss trigger: the player is driving the next session.
@@ -62,6 +68,15 @@ class DriveAwayDetector:
         return self._count >= self._frames
 
 
+def _fmt_race_time(seconds: float) -> str:
+    """Race duration for a stat tile: 32:14.5 / 1:02:11. A lap time's three
+    decimals don't fit the tile at this size and say nothing about a race."""
+    m, s = divmod(int(seconds), 60)
+    if m >= 60:
+        return f"{m // 60}:{m % 60:02d}:{s:02d}"
+    return f"{m}:{s:02d}.{int((seconds % 1) * 10)}"
+
+
 def _award_banner(awards) -> str | None:
     """One-line badge celebration from session_awards(): the most notable
     award (they arrive sorted), with a count of any others."""
@@ -81,16 +96,35 @@ def _award_banner(awards) -> str | None:
 
 
 class SessionSummaryView:
-    """Full-screen 800x480 renderer for a build_summary() dict."""
+    """Full-screen 800x480 renderer for a build_summary() dict.
+
+    `allow_end` adds a two-tap **END SESSION** button to the header. It is for
+    the cards shown while the game is still running and the driver may be
+    finished — the pause card over a live session, and the race result once
+    the classification has landed. Without it the only way out is the
+    long-press settings overlay, a gesture that is nowhere on screen. The view
+    itself only records the request (`end_requested`); closing the log,
+    running the debrief and returning to the menu belong to the host
+    (`App.run`).
+
+    `dismiss_hint` says what a tap *away* from that button does, which only
+    the host knows: resume a paused session, continue to the debrief after a
+    race, or simply dismiss.
+    """
 
     _PAD = 28
 
     def __init__(self, summary: dict, width: int = 800, height: int = 480,
-                 caption: str = "SESSION SUMMARY"):
+                 caption: str = "SESSION SUMMARY", allow_end: bool = False,
+                 dismiss_hint: str = "TAP TO DISMISS"):
         from dashboard.widgets.fonts import load_display, load_ui
         self._s = summary
         self._w, self._h = width, height
         self._caption = caption
+        self._allow_end = allow_end
+        self._hint = dismiss_hint
+        self._end_armed = False
+        self.end_requested = False
         self._f_caption = load_ui(12)
         self._f_label   = load_ui(12)
         self._f_title   = load_ui(22)
@@ -117,8 +151,14 @@ class SessionSummaryView:
         screen.blit(cap, (px, y))
         badge = self._f_caption.render(s["label"], True, DS.on_panel(DS.CYAN))
         screen.blit(badge, (px + cap.get_width() + 16, y))
-        hint = self._f_caption.render("TAP TO DISMISS", True, DS.TEXT3)
-        screen.blit(hint, hint.get_rect(topright=(self._w - px, y)))
+        hint = self._f_caption.render(self._hint, True, DS.TEXT3)
+        if self._allow_end:
+            # Two choices, side by side: carry on, or end the session here.
+            rect = self._draw_end_button(screen)
+            screen.blit(hint, hint.get_rect(midright=(rect.left - 14,
+                                                      rect.centery)))
+        else:
+            screen.blit(hint, hint.get_rect(topright=(self._w - px, y)))
 
         # Session card: track / car / date / laps
         y = 44
@@ -186,18 +226,7 @@ class SessionSummaryView:
         panel_h = 108
         grade_w = 258   # wide enough for the RACE DISCIPLINE label
         self._draw_grade_panel(screen, pygame.Rect(px, y, grade_w, panel_h))
-        # Value colours follow the companion's flag language: magenta =
-        # session best, green = theoretical best.
-        stats = [
-            ("FASTEST",     fmt(s["fastest"]) if s["fastest"] else "—",
-             DS.on_panel(DS.MAGENTA) if s["fastest"] else DS.TEXT),
-            ("THEORETICAL", fmt(s["theo"]) if s["theo"] else "—",
-             DS.on_panel(DS.GREEN) if s["theo"] else DS.TEXT),
-            ("AVG CLEAN",   fmt(s["avg_clean"]) if s["avg_clean"] else "—",
-             DS.TEXT),
-            ("CONSISTENCY", f"±{s['std_dev']:.3f}s" if s["std_dev"] else "—",
-             DS.TEXT),
-        ]
+        stats  = self._stat_tiles()
         gap    = 12
         tile_w = (pw - grade_w - gap * len(stats)) // len(stats)
         tx     = px + grade_w + gap
@@ -252,6 +281,109 @@ class SessionSummaryView:
                     y = track_thumb.draw_row(screen, px + 16, y, locs, _geom,
                                              font=self._f_label,
                                              avail_w=pw - 16, max_rows=1) + 6
+
+    def _stat_tiles(self) -> list:
+        """The four figures beside the grade panel: [(label, value, colour)].
+
+        A race is read on its **result** — where you finished, where you
+        started, how long it took — so a classified race swaps the lap-time
+        set for it. The theoretical best in particular is a hotlap idea: a
+        race rarely offers the free laps to chase one, so on a race card it
+        is a number nobody asked about sitting where the finishing position
+        should be. Anything the file can't supply is backfilled from the
+        lap-time set, so a race without standings looks exactly as it did.
+
+        Value colours follow the companion's flag language: magenta =
+        session best, green = theoretical best.
+
+        Shared with the history browser's detail view, which draws the same
+        tiles onto its scroll surface — one definition, so the two screens
+        can never disagree about what a session's headline figures are.
+        """
+        from dashboard.widgets import design_system as DS
+        s   = self._s
+        fmt = s["fmt"]
+        lap_tiles = [
+            ("FASTEST",     fmt(s["fastest"]) if s["fastest"] else "—",
+             DS.on_panel(DS.MAGENTA) if s["fastest"] else DS.TEXT),
+            ("THEORETICAL", fmt(s["theo"]) if s["theo"] else "—",
+             DS.on_panel(DS.GREEN) if s["theo"] else DS.TEXT),
+            ("AVG CLEAN",   fmt(s["avg_clean"]) if s["avg_clean"] else "—",
+             DS.TEXT),
+            ("CONSISTENCY", f"±{s['std_dev']:.3f}s" if s["std_dev"] else "—",
+             DS.TEXT),
+        ]
+        r = s.get("result")
+        if not r:
+            return lap_tiles
+
+        # "POSITION", not "FINISHED": the log carries no DNF/DSQ flag, and a
+        # retirement still appears in the classification.
+        field = f"/{r['field']}" if r.get("field") else ""
+        tiles = [("POSITION", f"P{r['position']}{field}",
+                  DS.on_panel(DS.AMBER) if r["position"] <= 3 else DS.TEXT)]
+        if r.get("places") is not None:
+            n = r["places"]
+            tiles.append((f"FROM P{r['start_position']}",
+                          f"+{n}" if n > 0 else str(n) if n < 0 else "HELD",
+                          DS.on_panel(DS.GREEN) if n > 0
+                          else DS.on_panel(DS.RED) if n < 0 else DS.TEXT))
+        if r.get("race_time"):
+            tiles.append(("RACE TIME", _fmt_race_time(r["race_time"]), DS.TEXT))
+        tiles.append(lap_tiles[0])          # your best lap is still the pace
+        for t in lap_tiles[1:]:             # backfill a thin classification
+            if len(tiles) >= 4:
+                break
+            tiles.append(t)
+        return tiles[:4]
+
+    # ── END SESSION (allow_end cards only) ───────────────────────────────
+
+    def _end_rect(self) -> pygame.Rect:
+        w = max(self._f_sub.size(_END_LABEL)[0],
+                self._f_sub.size(_END_CONFIRM)[0]) + 32
+        # 40 px tall, like the debrief's SKIP: a cockpit touch target, and
+        # this corner sits against the bezel on the flipped Pi display.
+        return pygame.Rect(self._w - self._PAD - w, 8, w, 40)
+
+    def _draw_end_button(self, screen) -> pygame.Rect:
+        """Draw the pill and return its rect so the hint can sit beside it."""
+        from dashboard.widgets import design_system as DS
+        rect = self._end_rect()
+        armed = self._end_armed
+        # Amber, not red: ending a session saves and closes it — it is a
+        # caution, not the destruction the history browser's DELETE is.
+        pygame.draw.rect(screen, DS.AMBER if armed else DS.BORDER, rect,
+                         width=2 if armed else 1,
+                         border_radius=rect.height // 2)
+        label = self._f_sub.render(_END_CONFIRM if armed else _END_LABEL, True,
+                                   DS.on_panel(DS.AMBER) if armed else DS.TEXT3)
+        screen.blit(label, label.get_rect(center=rect.center))
+        return rect
+
+    def tap(self, pos) -> bool:
+        """Handle a tap; returns True when the card should be dismissed.
+
+        The button arms on the first tap and sets `end_requested` on the
+        second — the host reads that flag after tap(). Anywhere else dismisses
+        as before, **except while armed**: then a tap elsewhere only cancels.
+        The confirming tap is the one most likely to land a few pixels off
+        (same small corner, against the bezel on the flipped Pi), and a miss
+        used to throw the driver back onto the paused dashboard instead of
+        ending the session they had just asked to end.
+        """
+        if self._allow_end and self._end_rect().collidepoint(pos):
+            if not self._end_armed:
+                self._end_armed = True
+                return False      # stay up, asking for the confirming tap
+            self.end_requested = True
+            return True
+        if self._end_armed:
+            self._end_armed = False
+            return False          # cancelled; the card stays up
+        return True
+
+    # ── drawing helpers ──────────────────────────────────────────────────
 
     def _draw_grade_panel(self, screen, rect):
         from dashboard.widgets import design_system as DS

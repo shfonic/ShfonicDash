@@ -1,0 +1,161 @@
+{
+    "name": "Tiles · Qualifying (standings) · Rim",
+    "description": "Speed, gear, revs and pedals on the wheel; corner ahead and standings here",
+    "sessions": [
+        "qualifying"
+    ],
+    "skin": "gt",
+    "flag_banner": "header",
+    "widgets": [
+        {
+            "type": "ShiftLightsWidget",
+            "x": 0,
+            "y": 8,
+            "width": 800,
+            "height": 20,
+            "count": 15,
+            "style": "round",
+            "lamp_px": 16,
+            "pitch": 40,
+            "ring": false,
+            "flag_blink": true
+        },
+        {
+            "type": "GTHeaderWidget",
+            "x": 8,
+            "y": 40,
+            "width": 784,
+            "height": 28,
+            "right": [
+                "time_left",
+                "pos"
+            ],
+            "no_shift_lights": {
+                "y": 8
+            }
+        },
+        {
+            "type": "TileWidget",
+            "x": 8,
+            "y": 80,
+            "width": 272,
+            "height": 81,
+            "sources": [
+                "delta"
+            ],
+            "size": 40,
+            "no_shift_lights": {
+                "y": 48,
+                "height": 91
+            }
+        },
+        {
+            "type": "StandingsTileWidget",
+            "x": 8,
+            "y": 173,
+            "width": 272,
+            "height": 173,
+            "no_shift_lights": {
+                "y": 151,
+                "height": 195
+            }
+        },
+        {
+            "type": "MiniMapTileWidget",
+            "range_m": 260,
+            "x": 288,
+            "y": 80,
+            "width": 224,
+            "height": 266,
+            "no_shift_lights": {
+                "y": 48,
+                "height": 298
+            }
+        },
+        {
+            "type": "TyreTileWidget",
+            "x": 520,
+            "y": 80,
+            "width": 272,
+            "height": 266,
+            "cold_temp": 80,
+            "hot_temp": 115,
+            "no_shift_lights": {
+                "y": 48,
+                "height": 298
+            },
+            "style": "wear"
+        },
+        {
+            "type": "SectorTileWidget",
+            "x": 8,
+            "y": 358,
+            "width": 168,
+            "height": 72
+        },
+        {
+            "type": "TileWidget",
+            "x": 184,
+            "y": 358,
+            "width": 160,
+            "height": 72,
+            "sources": [
+                "lap_time"
+            ],
+            "size": 28
+        },
+        {
+            "type": "TileWidget",
+            "x": 352,
+            "y": 358,
+            "width": 160,
+            "height": 72,
+            "sources": [
+                "best_lap_pole",
+                "best_lap_pos"
+            ],
+            "size": 28
+        },
+        {
+            "type": "TileWidget",
+            "x": 520,
+            "y": 358,
+            "width": 128,
+            "height": 72,
+            "sources": [
+                "fuel_margin_laps",
+                "fuel"
+            ],
+            "size": 28
+        },
+        {
+            "type": "TileWidget",
+            "x": 656,
+            "y": 358,
+            "width": 64,
+            "height": 72,
+            "sources": [
+                "brake_bias"
+            ],
+            "size": 28
+        },
+        {
+            "type": "TileWidget",
+            "x": 728,
+            "y": 358,
+            "width": 64,
+            "height": 72,
+            "sources": [
+                "diff"
+            ],
+            "size": 28
+        },
+        {
+            "type": "BatteryTileWidget",
+            "x": 8,
+            "y": 438,
+            "width": 784,
+            "height": 38
+        }
+    ]
+}

@@ -202,15 +202,18 @@ class TestDebriefOverlay:
         pygame.display.set_mode((800, 480))
         path = _write(tmp_path, 'session_20260707_1000_hotlap.csv',
                       _session_csv([89.2, 88.6]))
+        from core.session_summary import SessionSummaryView
         app = App(_Src(), debrief_enabled=True)
-        app._summary_view = object()      # the rotation summary (no .tap)
+        # The rotation summary card — only a summary chains into questions
+        # (the debrief overlay dismissing itself at the end must not).
+        app._summary_view = SessionSummaryView({})
         app._debrief_after = path
         app._dismiss_summary(_Mgr())      # user taps the summary away
         assert isinstance(app._summary_view, DebriefOverlay)
 
         # …but a drive-away dismissal must NOT chain into questions
         app2 = App(_Src(), debrief_enabled=True)
-        app2._summary_view = object()
+        app2._summary_view = SessionSummaryView({})
         app2._debrief_after = None        # cleared by the drive-away branch
         app2._dismiss_summary(_Mgr())
         assert app2._summary_view is None

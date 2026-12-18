@@ -1,0 +1,151 @@
+{
+    "name": "Cockpit · Qualifying · Rim",
+    "description": "Speed, gear, revs and pedals on the wheel; spotter, setup and damage here",
+    "skin": "hero",
+    "groups": [
+        {
+            "x": 0,
+            "y": 34,
+            "width": 236,
+            "height": 72,
+            "cut": [
+                0,
+                0,
+                30,
+                0
+            ],
+            "fill": false
+        },
+        {
+            "x": 12,
+            "y": 344,
+            "width": 464,
+            "height": 56,
+            "cut": [
+                18,
+                18,
+                18,
+                18
+            ],
+            "fill": false
+        },
+        {
+            "x": 470,
+            "y": 106,
+            "width": 330,
+            "height": 368,
+            "cut": [
+                26,
+                0,
+                0,
+                0
+            ],
+            "fill": false,
+            "edges": [
+                "top"
+            ]
+        },
+        {
+            "x": 560,
+            "y": 34,
+            "width": 240,
+            "height": 72,
+            "cut": [
+                0,
+                0,
+                0,
+                30
+            ],
+            "fill": false
+        }
+    ],
+    "widgets": [
+        {
+            "type": "ShiftLightsWidget",
+            "x": 0,
+            "y": 0,
+            "width": 800,
+            "height": 32,
+            "count": 16
+        },
+        {
+            "type": "PositionWidget",
+            "x": 6,
+            "y": 38,
+            "width": 112,
+            "height": 64,
+            "show_total": true
+        },
+        {
+            "type": "LapCounterWidget",
+            "x": 120,
+            "y": 38,
+            "width": 112,
+            "height": 64
+        },
+        {
+            "type": "DeltaWidget",
+            "x": 244,
+            "y": 30,
+            "width": 240,
+            "height": 86,
+            "label": "",
+            "valign": "bottom"
+        },
+        {
+            "type": "FuelWidget",
+            "x": 0,
+            "y": 112,
+            "width": 236,
+            "height": 64,
+            "show_laps": true
+        },
+        {
+            "type": "TyreCarWidget",
+            "x": 8,
+            "y": 182,
+            "width": 236,
+            "height": 152,
+            "cold_temp": 80,
+            "hot_temp": 115,
+            "show_brake_temps": true
+        },
+        {
+            "type": "SpotterWidget",
+            "range_m": 28,
+            "x": 256,
+            "y": 114,
+            "width": 220,
+            "height": 220
+        },
+        {
+            "type": "SectorTimesWidget",
+            "x": 34,
+            "y": 350,
+            "width": 420,
+            "height": 44
+        },
+        {
+            "type": "QualifyingTableWidget",
+            "x": 478,
+            "y": 114,
+            "width": 314,
+            "height": 354
+        },
+        {
+            "type": "AeroWidget",
+            "x": 568,
+            "y": 38,
+            "width": 228,
+            "height": 64
+        },
+        {
+            "type": "CarSetupWidget",
+            "show_engine_temp": true,
+            "x": 34,
+            "y": 402,
+            "width": 420,
+            "height": 58
+        }
+    ]
+}

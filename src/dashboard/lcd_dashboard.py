@@ -385,7 +385,8 @@ class LCDDashboard(Dashboard):
     # ── Lap number ────────────────────────────────────────────────────────────
 
     def _draw_lap(self, surface: pygame.Surface, d) -> None:
-        lap_str = str(d.lap_number) if d.lap_number > 0 else "0"
+        from core.telemetry_model import shown_lap
+        lap_str = str(shown_lap(d))
         ghost_surf = self._font_large.render("88",    True, _OFF)
         val_surf   = self._font_large.render(lap_str, True, _ON)
         x, y = _PANEL_L + 250, _PANEL_T + 170

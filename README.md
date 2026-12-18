@@ -67,21 +67,25 @@ document their formats, for making third-party dashboards like this possible.
 
 ## Screenshots
 
-| Game selection menu | F1 25 — Race |
+| Game menu | F1 25 — Race (Tiles) |
 |---|---|
-| ![Game menu](docs/menu.png) | ![F1 25 Race](docs/formula1_race.png) |
+| ![Game menu](docs/menu.png) | ![F1 25 Race, Tiles](docs/formula1_race.png) |
 
-| F1 25 — F2 Qualifying | Forza Horizon 6 — Race |
+| F1 25 — Race (Cockpit) | F2 — Qualifying (Tiles) |
 |---|---|
-| ![F2 Qualifying](docs/f2_qualifying.png) | ![Forza Horizon 6 Race](docs/fh6_race.png) |
+| ![F1 25 Race, Cockpit](docs/formula1_cockpit_race.png) | ![F2 Qualifying](docs/f2_qualifying.png) |
 
-| GT3 — Race | Formula Ford — LCD dashboard |
+| GT3 — Race (Tiles) | Forza Horizon 6 — Race |
 |---|---|
-| ![GT3 Race](docs/gt3_race.png) | ![Formula Ford](docs/formula_ford_race.png) |
+| ![GT3 Race](docs/gt3_race.png) | ![Forza Horizon 6 Race](docs/fh6_race.png) |
 
-Each car class gets its own layout (e.g. GT3, GT4, F1, F2, Formula Ford), and
-each switches automatically between practice/qualifying and race configs based
-on the live session type.
+Each car class gets its own layouts (GT3, GT4, GTE, F1, F2, Formula Ford…),
+grouped into **themes**: **Tiles** — outlined tiles with big figures, the
+battery across the bottom on hybrid F1 cars, and a setting shown big for a
+moment when you change it from the wheel — and **Cockpit**, the original
+layouts. Tiles is the default; pick a theme per car on the DASHBOARDS screen.
+The session (practice, qualifying, race, time trial) then picks the theme's own
+layout automatically, and a swipe reaches every other layout.
 
 ### Dashboards that look like the car they're in
 
@@ -105,11 +109,27 @@ A car can also have a fully custom dashboard — like the DeLorean DMC-12:
   <img src="docs/delorean.png" alt="DeLorean DMC-12 dashboard" width="640">
 </p>
 
+### A display on the steering wheel
+
+<p align="center">
+  <img src="docs/rim.png" alt="Steering-wheel rim display" width="640">
+</p>
+
+An optional 1.28" round display mounted on the wheel (Guition
+ESP32-2424S012C) carries what you should never look away from the apex to
+read: gear, speed, revs, pedals, charge or fuel, flags, the pit limit and the
+safety-car delta, with tyre and lap pages a tap away. You can start a session
+from it, and while it's connected the 7" screen hands those readings over and
+uses the space for the spotter, the corner ahead, car settings and damage. Its
+firmware lives in a separate repository; the wire format is
+[docs/rim-protocol.md](docs/rim-protocol.md).
+
 ## Supported Games
 
 | Game | Mode | Port |
 |---|---|---|
 | F1 25 (and F1 24-format DLC) | Passive UDP listen | 20777 |
+| F1 2017 (BETA, legacy format) | Passive UDP listen | 20777 |
 | Project CARS 2 | Passive UDP listen | 5606 |
 | Forza Horizon (4 / 5 / 6) | Passive UDP "Data Out" | 5301 |
 | Forza Motorsport (7 / 2023) | Passive UDP "Data Out" | 5300 |
@@ -137,10 +157,11 @@ Status per game/feature, kept current with the codebase. See
 
 | Game | Status | Notes |
 |---|---|---|
-| F1 25 / F1 26 cars (F1, F2, Formula Rookie) | ✅ | Full widget set: gear/speed/RPM/shift lights/pedals, tyres (temp + pressure + wear), fuel, sectors with purple/green/yellow, live per-frame delta, ERS/DRS/pit limiter/Active Aero (2026), position + gaps + qualifying leaderboard, flags/safety car, proximity radar. Sprint session sub-types and a full ERS/DRS pass are still awaiting real race-weekend verification (see ROADMAP). |
-| Project CARS 2 | 🧪 | Gear/speed/RPM/pedals/shift lights, tyres (temp/wear/pressure), fuel, sectors 1–3 with flags, position, gaps, flags, weather are all parsed in code, but the race-weekend practice timing path (lap time, delta, position, sectors) is still unverified — it needs a real-session `--record` capture to confirm. No live per-frame delta (end-of-lap delta only) and no qualifying leaderboard yet. |
+| F1 25 / F1 26 cars (F1, F2, Formula Rookie) | ✅ | Full widget set: gear/speed/RPM/shift lights/pedals, tyres (temp + pressure + wear), fuel, sectors with purple/green/yellow, live per-frame delta, ERS/DRS/pit limiter, the 2026 car's S mode and overtake boost, position + gaps + qualifying standings, damage, flags, a safety-car screen built around the SC delta, a pit-entry readout from the slip road (before the speeding line), a garage view between runs, and a spotter radar. Sprint session sub-types and a full ERS/DRS pass are still awaiting real race-weekend verification (see ROADMAP). |
+| F1 2017 | 🧪 BETA | The legacy UDP format (one flat struct, no packet ids). Built from the published spec; Time Trial behaviour has been checked against a real drive, other session types are unverified. No driver names or split times in the format — gaps are estimated from track position in races only. |
+| Project CARS 2 | 🧪 | Gear/speed/RPM/pedals/shift lights, tyres (temp/wear/pressure), fuel, sectors 1–3 with flags, position, gaps, flags, weather are all parsed in code, GT3/GT4/GTE cars are recognised from your car's class, and flags, the pit limiter, brake/water/oil temperatures and a real live delta are read — but the race-weekend timing path and how flags/pit mode are packed are still unverified; they need a real-session `--record` capture to confirm. No qualifying leaderboard yet. |
 | Forza Horizon (4/5/6) | 🧪 | Gear/speed/RPM/pedals/shift lights, position, tyre temp, fuel confirmed on real hardware for gear/speed only — tyre temp and fuel fraction are still marked untested on Xbox in ROADMAP. Sectors, gaps/leaderboard, flags and weather aren't in Forza's Data Out packet at all (❌ protocol limitation, not a gap to fill). |
-| Forza Motorsport (7/2023) | 🧪 | Same shape as FH6 plus tyre wear. FM7 vs FM2023 packet-size detection and tyre wear still need Xbox verification. Same protocol-level gaps as FH6 for sectors/gaps/flags/weather. |
+| Forza Motorsport (7/2023) | 🧪 | Same shape as FH6 plus tyre wear, and in FM 2023 the track and layout. Data Out sends no session type, so you pick it before the session; race cars are filed by kind (GT3, GT4, GTE, prototype, touring…) and the Dash asks once about any other car. A live delta and sector times are worked out on the Pi — sectors from lines on a recorded track map. Gaps, flags and weather aren't in Data Out (❌ protocol limitation). |
 | Gran Turismo 7 | 🧪 BETA | Parser built from community-documented layout only — **never verified against a real console capture.** Vehicle state, tyre temp, fuel, and pre-race grid position are parsed; the packet has no current-lap time (estimated from packet counter), no sector times, no participants/gaps, and no pit/flag state (❌ not in the protocol). |
 
 ### Track Recording
@@ -149,7 +170,9 @@ Status per game/feature, kept current with the codebase. See
 |---|---|---|
 | F1 25 / F1 26 | ✅ | Only source that currently feeds `pos_x/pos_y/pos_z/heading` from its Motion packet — the recorder is built and exercised against this. |
 | Project CARS 2 | 🗓 | `eParticipantInfo` already carries world position for the player, but it's parsed and discarded — needs wiring into `TelemetryData.pos_*`, same pattern as F1. |
-| Forza Horizon / Forza Motorsport | 🗓 | World position is already unpacked from the telemetry struct (`pos_x, pos_y, pos_z`) but never assigned to `TelemetryData` — closer to done than PC2, just needs the assignment + a heading calc from yaw. |
+| F1 2017 | 🧪 | Position comes inline in the legacy struct; maps are kept separate from F1 25's, and a map recorded in one game can be checked against and adopted by the other with a single trial lap. |
+| Forza Motorsport 2023 | ✅ | Recorded with the Pi's own odometer (Data Out has no lap distance); each track layout is its own map, and sector lines can be marked by tapping as you pass each sector board. |
+| Forza Horizon | 🗓 | World position is unpacked from the telemetry struct but not yet wired into the recorder. |
 | Gran Turismo 7 | 🔍 | Not yet confirmed the community-documented packet even carries usable world position. Would also need a manual track-selection UI, since GT7 never broadcasts a track name (see Pre-Session Goal Card below). |
 
 ### Web Companion
@@ -191,9 +214,9 @@ the Dash the moment the two are back on the same network.
 | Feature | Status | Notes |
 |---|---|---|
 | Session history, grading, achievements/badges, Race Engineer Notes, debrief | ✅ all games | Built entirely from the recorded session CSV via the shared `sessionlog` library — the same engine drives the on-Pi summary/history screens and the web companion, so every renderer shows identical figures. |
-| Live per-frame delta (`LapDeltaTracker`) | ✅ F1 · 🗓 PC2/Forza · 🔍 GT7 | Engine is game-agnostic; PC2 and Forza both expose a per-lap distance field to drive it — just needs wiring. GT7's packet doesn't obviously carry lap distance, so it needs investigating first. |
-| Pre-session "NEXT GOAL" card | ✅ F1 · ❌ PC2/Forza/GT7 | Requires a track name to look up history against — F1 is the only source that sends one; PC2/Forza/GT7 never broadcast a track name, so this isn't a bug to fix, it's a protocol gap. |
-| Corner-located Race Engineer Notes ("at Turn 3, before the apex") | ✅ F1 · 🗓 PC2/Forza · 🔍 GT7 | Needs a recorded track map to place notes against — inherits its status directly from the Track Recording table above, since a game can't have a map until it can record one. Falls back to plain distance-based wording on any game/track with no map yet, including F1 tracks not yet driven/recorded. |
+| Live per-frame delta (`LapDeltaTracker`) | ✅ F1 · ✅ Forza Motorsport · 🧪 PC2 · 🔍 GT7 | Engine is game-agnostic. Forza sends no lap distance, so the Pi measures it from position. GT7's packet doesn't obviously carry lap distance, so it needs investigating first. |
+| Pre-session "NEXT GOAL" card | ✅ F1 · ✅ Forza Motorsport 2023 · ❌ PC2/Forza Horizon/FM7/GT7 | Requires a track name to look up history against; the others never broadcast one, so this isn't a bug to fix, it's a protocol gap. |
+| Corner-located Race Engineer Notes ("at Turn 3, before the apex") | ✅ F1 · ✅ Forza Motorsport 2023 · 🗓 PC2/Forza Horizon · 🔍 GT7 | Needs a recorded track map to place notes against — inherits its status directly from the Track Recording table above, since a game can't have a map until it can record one. Falls back to plain distance-based wording on any game/track with no map yet, including F1 tracks not yet driven/recorded. |
 | Record / replay (`--record` / `--replay`) | ✅ all UDP sources | Game-agnostic raw packet capture; the game is auto-detected from the capture header on replay. Not applicable to GT7's active-heartbeat handshake. |
 
 ## Features
@@ -202,8 +225,17 @@ the Dash the moment the two are back on the same network.
 - Shift lights, RPM gauge, gear, speed, throttle/brake, tyre temps/pressures/wear,
   fuel + laps remaining, lap/sector times with purple/green/yellow colouring,
   ERS/DRS (F1), gaps to cars ahead/behind
+- Dashboard themes per car (Tiles by default, or Cockpit), with previews on
+  the DASHBOARDS screen
+- Invalidate a lap from the cockpit with a double tap, when the game's
+  verdict isn't yours
+- Hold the screen for the session menu: settings, end the session, or end it
+  and go straight to the next one
+- An optional steering-wheel display (see above)
 - Touch-friendly settings overlay: theme picker (5 presets including a High
-  Contrast mode), colour-blind safe accent mode, metric/imperial unit toggle
+  Contrast mode), colour-blind safe accent mode, metric/imperial units and a
+  separate °C/°F setting
+- A short "what's new" card after an update that changes what you see
 - 180° display flip for upside-down mounting
 - Mock telemetry mode for development without a console/PC running the game
 
@@ -222,10 +254,12 @@ On the Pi (display mounted upside-down), omit `--no-flip` and set
 
 | Flag | Description |
 |---|---|
-| `--game <id>` | Skip the menu and launch a specific game: `f1_25`, `pcars2`, `fh6`, `fm`, `gt7` |
+| `--game <id>` | Skip the menu and launch a specific game: `f1_25`, `f1_17`, `pcars2`, `fh6`, `fm`, `gt7` |
+| `--session <type>` | Forza Motorsport only (it sends no session type): `race`, `practice`, `qualifying`, `hotlap` |
 | `--mock` | Use mock telemetry (no game required) |
-| `--mock-preset <name>` | Mock preset: `gt3`, `gt4`, `f1`, `f2`, `f1_26`, `formula_rookie`, `pcars2`, `fm`, `fh6`, `gt7` |
+| `--mock-preset <name>` | Mock preset: `gt3`, `gt4`, `gte`, `pcars2_gt3`, `fm_gt3`, `f1`, `f1_17`, `f2`, `f1_26`, `formula_rookie`, `pcars2`, `fm`, `fh6`, `gt7`, and the car archetypes `classic`, `tuner`, `hypercar`, `rally` |
 | `--mock-session <type>` | Override session type for mock: `race`, `practice`, `qualifying`, `hotlap` |
+| `--mock-safety-car <sc\|vsc>` | Mock: cycle a safety car (10 s clear, 40 s out, last 10 s ending) |
 | `--fps <n>` | Frames per second (default: 30) |
 | `--flip` | Flip display 180° (default on Pi) |
 | `--no-flip` | Do not flip display (default on Mac/dev) |

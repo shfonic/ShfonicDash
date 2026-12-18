@@ -1,0 +1,17 @@
+[
+    {
+        "version": "0.165.0",
+        "items": [
+            {
+                "head": "Tile dashboards are now the default",
+                "text": "F1, F2, GT cars and GT7 open on the tile boards: big figures, the battery across the bottom, and settings shown big when you change them."
+            },
+            {
+                "head": "Choose a theme per car",
+                "text": "Cockpit or Tiles, on the DASHBOARDS screen. The session picks the right layout, and the rim follows the theme."
+            }
+        ],
+        "action": "dashboards",
+        "preview": "formula1_raceboard"
+    }
+]

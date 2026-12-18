@@ -84,11 +84,20 @@ self.addEventListener("fetch", (e) => {
   if (req.method !== "GET") return;                  // don't cache the data API's writes
   if (url.origin !== self.location.origin) return;   // same-origin only
 
-  // The session/track/profile data API is dynamic — never serve it from cache
-  // (a cached profile.json caused Sync to pull back a stale profile).
+  // The data API is dynamic — never serve it from cache. A cached profile.json
+  // once made Sync pull back a stale profile, and a cached /changes.json
+  // (v0.138.0, not on the name list below) made every sync after the first
+  // answer "nothing new" from the cache without asking the Pi at all.
+  //
+  // So the primary rule is not a list of names: every call to the Pi's data
+  // API carries the pairing code as a Bearer header (app.js req()), and
+  // anything that does is live by definition. The names stay as a second
+  // line for requests made without the header.
+  if (req.headers.has("Authorization")) return;
   const p = url.pathname;
   if (p.endsWith(".csv") || p.endsWith("index.json") ||
-      p.endsWith("profile.json") ||
+      p.endsWith("changes.json") || p.endsWith("profile.json") ||
+      p.endsWith("wheel.json") ||
       p.startsWith("/tracks/") || p.endsWith("status.json")) {
     return; // let it hit the network (the app handles Pi-offline itself)
   }

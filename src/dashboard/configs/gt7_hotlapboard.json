@@ -1,0 +1,181 @@
+{
+    "name": "Tiles · Hotlap",
+    "description": "Delta, last and theoretical lap, gear, tyres, pedals, sectors, best lap",
+    "sessions": [
+        "hotlap"
+    ],
+    "skin": "gt",
+    "flag_banner": "header",
+    "widgets": [
+        {
+            "type": "ShiftLightsWidget",
+            "x": 0,
+            "y": 8,
+            "width": 800,
+            "height": 20,
+            "count": 15,
+            "style": "round",
+            "lamp_px": 16,
+            "pitch": 40,
+            "ring": false,
+            "flag_blink": true
+        },
+        {
+            "type": "GTHeaderWidget",
+            "x": 8,
+            "y": 40,
+            "width": 784,
+            "height": 28,
+            "right": [
+                "valid"
+            ],
+            "no_shift_lights": {
+                "y": 8
+            }
+        },
+        {
+            "type": "TileWidget",
+            "x": 8,
+            "y": 80,
+            "width": 272,
+            "height": 89,
+            "sources": [
+                "delta"
+            ],
+            "size": 40,
+            "no_shift_lights": {
+                "y": 48,
+                "height": 100
+            }
+        },
+        {
+            "type": "TileWidget",
+            "x": 8,
+            "y": 181,
+            "width": 272,
+            "height": 89,
+            "sources": [
+                "last_lap"
+            ],
+            "size": 40,
+            "no_shift_lights": {
+                "y": 160,
+                "height": 100
+            }
+        },
+        {
+            "type": "TileWidget",
+            "x": 8,
+            "y": 282,
+            "width": 272,
+            "height": 90,
+            "sources": [
+                "theoretical",
+                "top_speed"
+            ],
+            "size": 40,
+            "no_shift_lights": {
+                "y": 272,
+                "height": 100
+            }
+        },
+        {
+            "type": "TileWidget",
+            "x": 288,
+            "y": 80,
+            "width": 224,
+            "height": 68,
+            "sources": [
+                "speed"
+            ],
+            "size": 52,
+            "no_shift_lights": {
+                "y": 48
+            }
+        },
+        {
+            "type": "GearTileWidget",
+            "x": 288,
+            "y": 160,
+            "width": 224,
+            "height": 212,
+            "no_shift_lights": {
+                "y": 128,
+                "height": 244
+            }
+        },
+        {
+            "type": "TyreTileWidget",
+            "x": 520,
+            "y": 80,
+            "width": 272,
+            "height": 216,
+            "cold_temp": 60,
+            "hot_temp": 105,
+            "no_shift_lights": {
+                "y": 48,
+                "height": 248
+            },
+            "size": 34
+        },
+        {
+            "type": "PedalsTileWidget",
+            "x": 520,
+            "y": 308,
+            "width": 272,
+            "height": 64
+        },
+        {
+            "type": "SectorTileWidget",
+            "x": 8,
+            "y": 384,
+            "width": 168,
+            "height": 88
+        },
+        {
+            "type": "TileWidget",
+            "x": 184,
+            "y": 384,
+            "width": 160,
+            "height": 88,
+            "sources": [
+                "lap_time"
+            ],
+            "size": 28
+        },
+        {
+            "type": "TileWidget",
+            "x": 352,
+            "y": 384,
+            "width": 160,
+            "height": 88,
+            "sources": [
+                "best_lap"
+            ],
+            "size": 28
+        },
+        {
+            "type": "TileWidget",
+            "x": 520,
+            "y": 384,
+            "width": 136,
+            "height": 88,
+            "sources": [
+                "sector_target",
+                "top_speed"
+            ],
+            "size": 28
+        },
+        {
+            "type": "AidsTileWidget",
+            "x": 664,
+            "y": 384,
+            "width": 128,
+            "height": 88,
+            "fallback": [
+                "track_temp",
+                "top_speed"
+            ]
+        }
+    ]
+}

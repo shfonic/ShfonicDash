@@ -1,5 +1,6 @@
 {
-    "name": "GT7 Practice",
+    "name": "Cockpit · Practice",
+    "description": "Delta and rev arc, tyres, fuel, lap list and pedals",
     "skin": "hero",
     "groups": [
         {

@@ -304,6 +304,44 @@ SKINS: dict[str, dict] = {
             'PANEL_RADIUS': 0,
         },
     },
+
+    # ── GT ──────────────────────────────────────────────────────────────────
+    # The Claude Design GT boards (ideas/ShfonicDash GT dashboards.html): a
+    # true-black ground with outlined tiles, the caption notched into each
+    # tile's top border. The tiles draw that frame themselves
+    # (gt_tiles.draw_legend_frame), so the panel style is 'none' and BORDER is
+    # the frame's light grey — it is the one structural line on the screen.
+    #
+    # PANEL3 is the unlit LED / rev segment and TEXT4 the idle gear bracket;
+    # both are content and must stay visible against black.
+    'gt': {
+        'name': 'GT',
+        'font': 'gt',
+        'palette': {
+            'BG':      (  0,   0,   0),
+            'BG2':     (  0,   0,   0),
+            'PANEL':   (  0,   0,   0),
+            'PANEL2':  (  8,   9,  11),
+            'PANEL3':  ( 26,  31,  37),   # #1a1f25 — unlit LED
+            'INSET':   ( 14,  16,  19),
+            'BORDER':  (195, 202, 209),   # #c3cad1 — the tile frame
+            'BORDER2': ( 44,  52,  61),   # #2c343d — header rules
+            'GROUP_LINE': ( 44,  52,  61),
+            'TEXT':    (242, 245, 247),   # #f2f5f7
+            'TEXT2':   (154, 164, 174),   # #9aa4ae — captions
+            'TEXT3':   (154, 164, 174),
+            'TEXT4':   ( 58,  67,  78),   # #3a434e — idle bracket
+            'RED':     (255,  75,  62),   # #ff4b3e
+            'GREEN':   ( 53, 224, 106),   # #35e06a
+            'AMBER':   (255, 200,  30),   # #ffc81e
+            'BLUE':    ( 58, 160, 255),   # #3aa0ff
+            'PURPLE':  (196, 139, 255),   # #c48bff
+            'CYAN':    ( 51, 225, 237),
+            'MAGENTA': (255,  69, 200),
+            'PANEL_STYLE':  'none',
+            'PANEL_RADIUS': 10,
+        },
+    },
 }
 
 

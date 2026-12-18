@@ -16,7 +16,11 @@ def test_interpolate_profile_linear():
     profile = [(0.0, 0.0), (100.0, 10.0)]
     assert interpolate_profile(profile, 50.0) == pytest.approx(5.0)
     assert interpolate_profile(profile, -10.0) == 0.0      # clamps to first
-    assert interpolate_profile(profile, 200.0) == 10.0     # clamps to last
+    # Past the end: carried on at the last stretch's pace for up to 10 m,
+    # then held — so a reference ending a few metres short of the line does
+    # not freeze while the current lap's clock keeps running.
+    assert interpolate_profile(profile, 105.0) == pytest.approx(10.5)
+    assert interpolate_profile(profile, 200.0) == pytest.approx(11.0)
     assert interpolate_profile([], 50.0) == 0.0
 
 

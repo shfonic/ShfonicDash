@@ -121,8 +121,8 @@ class TestAuthAndUpload:
         import core.log_server as ls
         real = ls._session_meta
         monkeypatch.setattr(ls, "_session_meta",
-                            lambda d, fn: (_ for _ in ()).throw(ValueError("x"))
-                            if fn == bad else real(d, fn))
+                            lambda d, fn, *a: (_ for _ in ()).throw(ValueError("x"))
+                            if fn == bad else real(d, fn, *a))
         status, body = self._request(f"{base}/index.json", token=self.TOKEN)
         assert status == 200
         names = [s["filename"] for s in json.loads(body)["sessions"]]

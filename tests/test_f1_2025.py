@@ -47,6 +47,8 @@ def test_parse_telemetry_for_player_car():
         (car_start + f1._T_TYRE_SURF_TEMP, "<4B", (50, 51, 52, 53)),   # ignored
         (car_start + f1._T_TYRE_INNER_TEMP, "<4B", (90, 91, 92, 93)),  # core temp — what the HUD shows
         (car_start + f1._T_TYRE_PRESSURE, "<4f", (22.5, 22.6, 22.7, 22.8)),
+        (car_start + f1._T_BRAKE_TEMP, "<4H", (400, 410, 520, 530)),
+        (car_start + f1._T_ENGINE_TEMP, "<H", 107),
     ])
 
     source._parse_telemetry(data, 0)
@@ -59,8 +61,11 @@ def test_parse_telemetry_for_player_car():
     assert d.gear == "R"
     assert d.rpm == 11000
     assert d.drs_active is True
-    assert d.tyre_temp == (90.0, 91.0, 92.0, 93.0)
-    assert d.tyre_pressure == (22.5, 22.6, 22.7, 22.8)
+    # EA sends every wheel array RL, RR, FL, FR; the model is FL, FR, RL, RR.
+    assert d.tyre_temp == (92.0, 93.0, 90.0, 91.0)
+    assert d.tyre_pressure == (22.7, 22.8, 22.5, 22.6)
+    assert d.brake_temp == (520.0, 530.0, 400.0, 410.0)
+    assert d.engine_temp == 107.0
 
 
 def test_parse_motion_for_player_car():
@@ -232,7 +237,8 @@ def test_parse_telemetry_ignores_truncated_packet():
 # ── _parse_lap ───────────────────────────────────────────────────────────────
 
 def _lap_packet(lap_num, curr_ms=0, last_ms=0, s1_ms=0, s2_ms=0, pos=0, sector=0,
-                lap_dist=0.0, warnings=0, result_status=2):
+                lap_dist=0.0, warnings=0, result_status=2, sc_delta=0.0,
+                lane_active=0, lane_ms=0):
     car_start = f1._HEADER_SIZE  # idx == 0
     total_len = car_start + f1._LAP_CAR_SIZE
     return _packet(total_len, [
@@ -241,12 +247,23 @@ def _lap_packet(lap_num, curr_ms=0, last_ms=0, s1_ms=0, s2_ms=0, pos=0, sector=0
         (car_start + f1._L_S1_MS, "<H", s1_ms),
         (car_start + f1._L_S2_MS, "<H", s2_ms),
         (car_start + f1._L_LAP_DISTANCE, "<f", lap_dist),
+        (car_start + f1._L_SC_DELTA, "<f", sc_delta),
         (car_start + f1._L_CAR_POS, "<B", pos),
         (car_start + f1._L_LAP_NUM, "<B", lap_num),
         (car_start + f1._L_SECTOR, "<B", sector),
         (car_start + f1._L_CORNER_CUT_WARN, "<B", warnings),
         (car_start + f1._L_RESULT_STATUS, "<B", result_status),
+        (car_start + f1._L_PIT_LANE_ACTIVE, "<B", lane_active),
+        (car_start + f1._L_PIT_LANE_MS, "<H", lane_ms),
     ])
+
+
+def test_parse_lap_pit_lane_time_only_while_the_timer_runs():
+    source = F12025Telemetry()
+    source._parse_lap(_lap_packet(lap_num=5, lane_active=1, lane_ms=18_400), 0)
+    assert source._data.pit_lane_time == pytest.approx(18.4)
+    source._parse_lap(_lap_packet(lap_num=5, lane_active=0, lane_ms=18_400), 0)
+    assert source._data.pit_lane_time == 0.0
 
 
 def test_parse_lap_for_player_car():
@@ -270,6 +287,40 @@ def test_parse_lap_for_player_car():
     # First packet seen mid-session: lastLapTime belongs to a lap we didn't
     # observe, so it must NOT become the best lap.
     assert d.best_lap == 0.0
+
+
+@pytest.mark.parametrize("raw,expected", [(1.234, 1.23), (-0.8, -0.8),
+                                          (0.0, 0.0)])
+def test_parse_lap_safety_car_delta(raw, expected):
+    """safetyCarDelta sits between totalDistance and carPosition (offset 28)."""
+    source = F12025Telemetry()
+    source._parse_lap(_lap_packet(lap_num=3, curr_ms=10_000, pos=4,
+                                  sc_delta=raw), 0)
+    assert source._data.safety_car_delta == pytest.approx(expected)
+    assert source._data.position == 4     # the read did not shift its neighbours
+
+
+def test_parse_lap_non_finite_safety_car_delta_is_unreported():
+    source = F12025Telemetry()
+    source._parse_lap(_lap_packet(lap_num=3, sc_delta=float("nan")), 0)
+    assert source._data.safety_car_delta is None
+
+
+def _event(code: bytes, *payload: int) -> bytes:
+    data = bytearray(f1._EVT_PAYLOAD_OFFSET + 8)
+    data[f1._EVT_CODE_OFFSET:f1._EVT_CODE_OFFSET + 4] = code
+    for i, v in enumerate(payload):
+        data[f1._EVT_PAYLOAD_OFFSET + i] = v
+    return bytes(data)
+
+
+@pytest.mark.parametrize("event,phase", [(0, "deployed"), (1, "ending"),
+                                         (2, "ending"), (3, "ending")])
+def test_scar_event_sets_the_safety_car_phase(event, phase):
+    source = F12025Telemetry()
+    source._parse_event(_event(b"SCAR", 2, event))
+    assert source._data.safety_car_phase == phase
+    assert not source._pending_events      # not an incident
 
 
 def test_parse_lap_completion_sets_best_and_delta():
@@ -467,6 +518,17 @@ def test_parse_session_known_values():
     assert d.safety_car == "sc"
 
 
+def test_parse_session_pit_speed_limit():
+    # Offset 13 — confirmed against a real capture, where it read 60 at
+    # Silverstone between a 1800 s session duration and paused = 0.
+    source = F12025Telemetry()
+    data = _packet(_SESSION_PKT_LEN, [
+        (f1._HEADER_SIZE + f1._SES_PIT_LIMIT, "<B", 60),
+    ])
+    source._parse_session(data)
+    assert source._data.pit_speed_limit == 60.0
+
+
 def test_parse_session_assist_settings():
     source = F12025Telemetry()
     data = _packet(_SESSION_PKT_LEN, [
@@ -636,6 +698,41 @@ def test_participants_v124_reads_u16_team_id(team_id, expected):
 
     assert source._data.car_name == expected
     assert source._data.team_id_raw == team_id
+
+
+def test_every_car_gets_a_team_colour_when_the_packet_has_no_livery():
+    """The 60-byte layouts carry a team id but no livery colours. Before
+    v0.138.2 every car in them drew in the fallback white on the garage map.
+    Each car's colour now comes from its team — not only the player's."""
+    body = bytearray(24 * f1._PART_CAR_SIZE_V1)
+    for car, team in ((0, 484), (1, 477), (2, 486), (3, 483)):
+        struct.pack_into("<H", body, car * f1._PART_CAR_SIZE_V1 + 5, team)
+    source = F12025Telemetry()
+    source._player_idx = 0
+    source._parse_participants(bytes(f1._HEADER_SIZE) + bytes([4]) + bytes(body))
+    for car in range(4):
+        source._car_positions[car] = car + 1
+    colours = [p["team_colour"] for p in source._build_participants()]
+    assert colours == [f1._TEAM_COLOURS["McLaren"], f1._TEAM_COLOURS["Ferrari"],
+                       f1._TEAM_COLOURS["Cadillac"], f1._TEAM_COLOURS["Haas"]]
+
+
+def test_the_games_livery_colour_wins_over_the_team_colour():
+    source = F12025Telemetry()
+    source._car_colours[0] = (1, 2, 3)
+    source._car_team_colours[0] = f1._TEAM_COLOURS["McLaren"]
+    source._car_positions[0] = 1
+    assert source._build_participants()[0]["team_colour"] == (1, 2, 3)
+
+
+def test_every_named_team_has_a_colour_and_teams_on_one_grid_differ():
+    names = set(f1._TEAM_ID_MAP.values()) - {"F1 Generic", "My Team",
+                                             "Custom Team", "Konnersport",
+                                             "APXGP"}
+    assert names <= set(f1._TEAM_COLOURS)
+    grid_2026 = [f1._TEAM_ID_MAP[i] for i in range(476, 487)]
+    colours = [f1._TEAM_COLOURS[t] for t in grid_2026]
+    assert len(set(colours)) == len(colours)
 
 
 # ── _on_packet dispatcher ────────────────────────────────────────────────────
@@ -882,3 +979,176 @@ def test_event_unknown_code_and_short_packet_ignored():
     source._parse_event(_event_packet("CHQF", []))       # unhandled code
     source._parse_event(bytes(f1._HEADER_SIZE))          # too short
     assert source.read().events == []
+
+
+# ── Car setup fields (Car Status) ────────────────────────────────────────────
+
+@pytest.mark.parametrize("raw_mix, mix", [(0, 0), (1, 1), (3, 3), (7, -1)])
+def test_parse_status_reads_bias_and_mix(raw_mix, mix):
+    source = F12025Telemetry()
+    car_start = f1._HEADER_SIZE
+    data = _packet(car_start + f1._STS_CAR_SIZE_2026 + 1, [
+        (car_start + f1._S_FUEL_MIX, "<B", raw_mix),
+        (car_start + f1._S_BRAKE_BIAS, "<B", 57),
+    ])
+    source._parse_status(data, 0)
+    assert source._data.brake_bias == 57
+    assert source._data.fuel_mix == mix
+
+
+def test_an_impossible_brake_bias_reads_as_unreported():
+    source = F12025Telemetry()
+    car_start = f1._HEADER_SIZE
+    data = _packet(car_start + f1._STS_CAR_SIZE_2026 + 1, [
+        (car_start + f1._S_BRAKE_BIAS, "<B", 0),
+    ])
+    source._parse_status(data, 0)
+    assert source._data.brake_bias == 0
+
+
+# ── Car Damage (packet 10) ───────────────────────────────────────────────────
+
+def _damage_packet(stride, cars, idx=0, wear=(10.0, 11.0, 20.0, 21.0),
+                   parts=(14, 3, 0, 6, 2, 1, 1, 0, 5, 9)):
+    """wear in EA order (RL, RR, FL, FR); parts in _DMG_FIELDS order."""
+    car_start = f1._HEADER_SIZE + idx * stride
+    first = f1._DMG_WING_FL - (f1._DMG_CAR_SIZE - stride)
+    return _packet(f1._HEADER_SIZE + stride * cars, [
+        (car_start + f1._DMG_TYRE_WEAR, "<4f", wear),
+        (car_start + first, f"<{len(parts)}B", parts),
+    ])
+
+
+@pytest.mark.parametrize("stride, cars", [(46, 24), (46, 22), (42, 22)])
+def test_parse_damage_for_each_known_layout(stride, cars):
+    source = F12025Telemetry()
+    source._parse_damage(_damage_packet(stride, cars, idx=3), 3)
+    d = source._data
+    assert d.tyre_wear == (0.2, 0.21, 0.1, 0.11)     # front-first, 0–1
+    assert d.wing_damage == (14, 3, 0)
+    assert d.floor_damage == 6
+    assert d.diffuser_damage == 2
+    assert d.sidepod_damage == 1
+    assert d.drs_fault is True
+    assert d.ers_fault is False
+    assert d.gearbox_damage == 5
+    assert d.engine_damage == 9
+
+
+def test_the_2026_damage_packet_is_the_documented_size():
+    """F1Game.UDP documents CarDamageDataPacket as 1133 bytes (24 × 46)."""
+    assert f1._damage_stride(1133) == 46
+
+
+def test_an_unknown_damage_layout_is_logged_not_parsed(caplog):
+    source = F12025Telemetry()
+    bad = _damage_packet(46, 24) + b"\x00" * 5
+    with caplog.at_level("WARNING"):
+        source._parse_damage(bad, 0)
+        source._parse_damage(bad, 0)
+    assert source._data.wing_damage == (0, 0, 0)
+    assert sum("Car Damage packet" in r.message for r in caplog.records) == 1
+
+
+def test_lap_packets_after_the_classification_cannot_reorder_it():
+    """The game keeps sending lap packets over its results screen, and their
+    live carPosition ignores post-race time penalties. A lap packet landing
+    between the classification and the App's next read used to put the live
+    order — not the result — into the R rows and the RACE RESULT card."""
+    source = F12025Telemetry()
+    source._car_names = {0: "PIA", 1: "NOR"}
+    # Player (idx 0) crossed the line first but carries a 5 s penalty.
+    source._parse_final_classification(_final_packet(f1._FINAL_CAR_SIZE_V46, [
+        {"position": 2, "status": 3, "best_ms": 70_470, "total_s": 5400.0, "pen_s": 5},
+        {"position": 1, "status": 3, "best_ms": 70_167, "total_s": 5402.0},
+    ]))
+
+    # Live lap packet still has the player in P1.
+    source._parse_lap(_lap_packet(lap_num=58, curr_ms=1_000, pos=1, result_status=3), 0)
+
+    parts = source._data.participants
+    assert [(p["position"], p["name"]) for p in parts] == [(1, "NOR"), (2, "PIA")]
+    assert source._data.position == 2
+
+
+def test_classified_positions_are_forgotten_with_the_session():
+    source = F12025Telemetry()
+    source._parse_final_classification(_final_packet(f1._FINAL_CAR_SIZE_V46, [
+        {"position": 4, "status": 3, "best_ms": 70_000, "total_s": 5400.0},
+    ]))
+    pkt = bytearray(_lap_packet(lap_num=1, curr_ms=100, pos=9))
+    pkt[6] = f1._PKT_LAP
+    struct.pack_into("<Q", pkt, 7, 0xFEEDFACE)   # new m_sessionUID
+    source._on_packet(bytes(pkt))
+
+    assert source._data.position == 9
+
+
+# ── F1 / F2 boards: fuel margin, tyre age, on-throttle diff ─────────────────
+
+def test_status_keeps_the_signed_fuel_margin_and_tyre_age():
+    source = F12025Telemetry()
+    car_start = f1._HEADER_SIZE
+    data = _packet(car_start + f1._STS_CAR_SIZE_2026 + 1, [
+        (car_start + f1._S_FUEL_LAPS, "<f", -0.6),
+        (car_start + f1._S_TYRE_AGE, "<B", 17),
+    ])
+    source._parse_status(data, 0)
+    d = source._data
+    # The MFD figure is a margin: short by 0.6 laps, not 0 laps of fuel.
+    assert d.fuel_delta_laps == pytest.approx(-0.6)
+    assert d.fuel_laps_remaining == 0.0
+    assert d.tyre_age_laps == 17
+
+
+@pytest.mark.parametrize("length", sorted(f1._SETUP_LENGTHS))
+def test_setups_packet_gives_the_players_on_throttle_diff(length):
+    source = F12025Telemetry()
+    idx = 3
+    data = _packet(length, [
+        (f1._HEADER_SIZE + idx * f1._SETUP_CAR_SIZE + f1._SETUP_ON_THROTTLE, "<B", 55),
+    ])
+    source._parse_setups(data, idx)
+    assert source._data.diff_on_throttle == 55
+
+
+def test_setups_packet_of_an_unknown_length_is_skipped():
+    source = F12025Telemetry()
+    data = _packet(f1._HEADER_SIZE + 22 * 48, [(f1._HEADER_SIZE + 2, "<B", 55)])
+    source._parse_setups(data, 0)
+    assert source._data.diff_on_throttle == -1
+
+
+# ── Deploying / harvesting, derived from the per-lap ERS counters ──────────
+
+def test_ers_flow_follows_whichever_counter_rises(monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr(f1.time, "monotonic", lambda: clock[0])
+    source = F12025Telemetry()
+    assert source._ers_flow_from(0.0, 0.0) == ""          # nothing to compare yet
+    clock[0] += 0.02
+    assert source._ers_flow_from(0.0, 5000.0) == "deploy"
+    clock[0] += 0.02
+    assert source._ers_flow_from(3000.0, 5000.0) == "harvest"
+
+
+def test_ers_flow_survives_a_quiet_packet_then_clears(monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr(f1.time, "monotonic", lambda: clock[0])
+    source = F12025Telemetry()
+    source._ers_flow_from(0.0, 0.0)
+    clock[0] += 0.02
+    source._ers_flow_from(0.0, 5000.0)
+    clock[0] += 0.02
+    assert source._ers_flow_from(0.0, 5000.0) == "deploy"   # one quiet packet
+    clock[0] += 0.5
+    assert source._ers_flow_from(0.0, 5000.0) == ""
+
+
+def test_ers_counters_resetting_at_the_line_are_not_a_flow(monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr(f1.time, "monotonic", lambda: clock[0])
+    source = F12025Telemetry()
+    source._ers_flow_from(2.0e6, 3.0e6)
+    clock[0] += 1.0
+    assert source._ers_flow_from(0.0, 0.0) == ""

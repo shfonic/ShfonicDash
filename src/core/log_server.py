@@ -94,7 +94,8 @@ def _lan_ip() -> str:
         return "127.0.0.1"
 
 
-def _session_meta(logs_dir: str, filename: str) -> dict | None:
+def _session_meta(logs_dir: str, filename: str,
+                  known_hash: str | None = None) -> dict | None:
     m = _FILE_RE.match(filename)
     if not m:
         return None
@@ -140,12 +141,16 @@ def _session_meta(logs_dir: str, filename: str) -> dict | None:
     # Content hash so the offline app can tell when a session was edited in
     # place (e.g. an OCR-corrected ACC import, a lap toggled valid/invalid) and
     # re-pull it — the file keeps its name, so a name check alone never would.
-    file_hash = ""
-    try:
-        with open(path, "rb") as f:
-            file_hash = hashlib.sha256(f.read()).hexdigest()[:16]
-    except OSError:
-        pass
+    # `known_hash` is the sync journal's, for a file whose stat has not moved
+    # since it was last hashed — saving the second full read of every CSV
+    # that made a big archive slow to list.
+    file_hash = known_hash or ""
+    if not file_hash:
+        try:
+            with open(path, "rb") as f:
+                file_hash = hashlib.sha256(f.read()).hexdigest()[:16]
+        except OSError:
+            pass
 
     return {
         "filename":     filename,
@@ -255,13 +260,18 @@ class _Handler(BaseHTTPRequestHandler):
         if not self._authorised():
             self._reject(401, "pairing code required")
             return
-        if self.path == "/index.json" or self.path.startswith("/index.json?"):
+        if self.path.startswith("/changes.json"):
+            q = parse_qs(urlsplit(self.path).query)
+            self._serve_changes(q)
+        elif self.path == "/index.json" or self.path.startswith("/index.json?"):
             # ?all=1 bypasses the share window — the offline PWA pulls the whole
             # personal archive, not just what the Pythonista window exposes.
             q = parse_qs(urlsplit(self.path).query)
             self._serve_index(all_sessions="all" in q)
         elif self.path == "/profile.json":
             self._serve_profile()
+        elif self.path == "/wheel.json":
+            self._serve_wheel()
         elif self.path == "/tracks/index.json":
             self._serve_tracks_index()
         elif self.path.startswith("/tracks/") and self.path.endswith(".json"):
@@ -330,10 +340,61 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(out)
 
+    def _journal(self):
+        """The sync journal for this server's logs, created on first use and
+        brought up to date (sessions and track maps) before it is read."""
+        from core.sync_journal import SESSIONS, TRACKS, SyncJournal, DB_NAME
+        logs_dir = self.server.logs_dir
+        j = getattr(self.server, "journal", None)
+        if j is None:
+            j = self.server.journal = SyncJournal(os.path.join(logs_dir, DB_NAME))
+        j.scan(SESSIONS, logs_dir, lambda n: bool(_FILE_RE.match(n)))
+        tracks_dir = self._tracks_dir()
+        if tracks_dir:
+            j.scan(TRACKS, tracks_dir,
+                   lambda n: n != "index.json" and bool(_TRACK_FILE_RE.match(n)))
+        return j
+
+    def _serve_changes(self, q):
+        """GET /changes.json?since=<seq>&epoch=<id> — what changed since a
+        cursor (core/sync_journal.py). Added alongside /index.json, never in
+        place of it: an app that predates this keeps syncing exactly as
+        before, and a newer app falls back to the index whenever this says
+        `reset` or is missing (an older Pi)."""
+        try:
+            since = int((q.get("since") or ["0"])[0])
+        except ValueError:
+            since = -1
+        epoch = (q.get("epoch") or [""])[0]
+        try:
+            out = self._journal().changes(since, epoch)
+        except Exception:
+            logging.getLogger("log_server").exception("changes: journal failed")
+            self.send_response(500)
+            self.end_headers()
+            return
+        out["server_time"] = datetime.now().isoformat(timespec="seconds")
+        body = json.dumps(out).encode()
+        self.send_response(200)
+        # Never cached by anything between here and the app: the same URL
+        # asks the same question with a different answer once the Pi has
+        # something new — a cached reply is a sync that silently stops.
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def _serve_index(self, all_sessions: bool = False):
         logs_dir = self.server.logs_dir
         window   = -1 if all_sessions else self.server.window_days
         sessions = []
+        try:
+            from core.sync_journal import SESSIONS
+            known_hashes = self._journal().hashes(SESSIONS)
+        except Exception:
+            logging.getLogger("log_server").exception("index: journal unavailable")
+            known_hashes = {}
         try:
             names = sorted(os.listdir(logs_dir), reverse=True)
         except Exception:
@@ -345,7 +406,7 @@ class _Handler(BaseHTTPRequestHandler):
             if not _in_share_window(fname, window):
                 continue
             try:
-                meta = _session_meta(logs_dir, fname)
+                meta = _session_meta(logs_dir, fname, known_hashes.get(fname))
             except Exception:
                 logging.getLogger("log_server").exception(
                     "index: skipping unreadable %s", fname)
@@ -357,6 +418,7 @@ class _Handler(BaseHTTPRequestHandler):
             "server_time": datetime.now().isoformat(timespec="seconds"),
         }).encode()
         self.send_response(200)
+        self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -720,6 +782,8 @@ class _Handler(BaseHTTPRequestHandler):
             elif path == "/app/favourites":
                 page = (query.get("page") or ["1"])[0]
                 self._send_html(200, web_app.render_favourites(logs_dir, page))
+            elif path == "/app/wheel":
+                self._send_html(200, web_app.render_wheel())
             elif path == "/app/trophies":
                 self._send_html(200, web_app.render_trophies(logs_dir))
             elif path.startswith("/app/trophy/"):
@@ -745,6 +809,14 @@ class _Handler(BaseHTTPRequestHandler):
                 self._serve_app_image(path[len("/app/img/"):])
             elif path == "/app/tracks":
                 self._send_html(200, web_app.render_tracks(self._tracks_dir()))
+            elif path.startswith("/app/tracks/"):
+                circuit = unquote(path[len("/app/tracks/"):])
+                page = web_app.render_track_group(self._tracks_dir(), circuit)
+                if page is None:
+                    self._send_html(404, web_app.render_shell(
+                        "Not found", '<p class="empty">Unknown circuit.</p>'))
+                else:
+                    self._send_html(200, page)
             elif path.startswith("/app/track/") and path.endswith("/map"):
                 fname = unquote(path[len("/app/track/"):-len("/map")])
                 page = web_app.render_track_viewer(self._tracks_dir(), fname)
@@ -973,6 +1045,29 @@ class _Handler(BaseHTTPRequestHandler):
         from core import config_store
         payload = config_store.profile(config_store.load())
         payload["server_time"] = datetime.now().isoformat(timespec="seconds")
+        body = json.dumps(payload).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _serve_wheel(self):
+        """The wheel crib sheet's PERSONAL layer, for the offline companion.
+
+        Only the driver's half travels: the flag, the slot assignments and any
+        overrides/added games. The manufacturer's table ships inside the PWA
+        bundle, so sending it here would just be a second copy to disagree with.
+        """
+        from core import config_store, wheel_settings
+        cfg = config_store.load()
+        payload = {
+            "enabled": bool(cfg.get("show_wheel_settings", False)),
+            "wheel": cfg.get("wheel") if isinstance(cfg.get("wheel"), dict) else {},
+            "slots": wheel_settings.slots(cfg),
+            "favourites": wheel_settings.favourites(cfg),
+            "server_time": datetime.now().isoformat(timespec="seconds"),
+        }
         body = json.dumps(payload).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")

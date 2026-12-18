@@ -14,6 +14,8 @@ Supports two CSV formats produced by the Pi:
     RH  — column headers for R rows
     R   — final standings
     X   — post-session driver flag (X,excluded,1) — appended after close
+    V   — the driver's verdict on a lap (V,<lap_num>,<1|0>,<next|last>),
+          written in session from the dashboard; last wins (v0.154.0+)
     N   — post-session driver note (N,<written_at>,<text>) — appended after close
     (anything else is silently ignored)
 
@@ -56,7 +58,9 @@ Output session dict shape:
         "s1":             float | None,
         "s2":             float | None,
         "s3":             float | None,
-        "valid":          bool,           # False if game flagged lap invalid (track limits etc.)
+        "valid":          bool,           # False if the game flagged the lap invalid (track
+                                          # limits etc.) or the driver did (V row)
+        "driver_invalid": bool,           # the driver invalidated it (V row, v0.154.0+)
         "rewinds":        int,            # number of flashbacks/rewinds used during this lap (0 = clean)
         "restarts":       int,            # F1 TT "restart lap" resets during this lap's attempts
                                           # (derived from restart events; completed lap is still clean)
@@ -140,6 +144,7 @@ _YELLOW_THRESHOLD = 1.00
 
 GAME_NAMES = {
     "f1_25":  "F1 25",
+    "f1_17":  "F1 2017",
     "pcars2": "Project CARS 2",
     "fh6":    "Forza Horizon 6",
     "fm":     "Forza Motorsport",
@@ -150,6 +155,8 @@ GAME_NAMES = {
 CAR_CLASS_NAMES = {
     "formula1":      "F1 2025",
     "formula1_2026": "F1 2026",
+    "formula1_2017": "F1 2017",
+    "formula1_classic": "F1 Classic",
     "f2":            "Formula 2",
     "formula_ford":  "Formula Ford",
     "gt3":           "GT3",
@@ -499,13 +506,65 @@ def _drop_on_pace_pit_tags(reasons, clean_laps):
     return reasons
 
 
+# Games that number laps from 0: their first lap is lap 0, not lap 1.
+# Games whose lap counter starts at 0 for the first lap. The session files
+# keep the game's own numbering; the parser and the scanner renumber on the
+# way in (_renumber), so every parsed session — and everything built on it,
+# notes, tables, charts, the brief — counts laps as the game's HUD does. The
+# live dashboard does the same at its display edge
+# (core.telemetry_model.shown_lap).
+ZERO_BASED_LAP_GAMES = _ZERO_BASED_LAP_GAMES = {"fm", "fh6", "f1_17"}
+
+
+def _renumber(game, lap_rows=(), event_rows=(), paths=None, wpaths=None):
+    """Shift a zero-based game's lap numbers by one, in place: L and E rows
+    (string `lap_num`, or an int in the scanner's events) and P / W rows
+    (dict keys). Verdicts (V rows) must already have been applied — they
+    name laps in the file's own numbering."""
+    if (game or "").strip().lower() not in _ZERO_BASED_LAP_GAMES:
+        return
+    for row in list(lap_rows) + list(event_rows):
+        v = row.get("lap_num")
+        if isinstance(v, int):
+            row["lap_num"] = v + 1
+        elif v not in (None, ""):
+            try:
+                row["lap_num"] = str(int(v) + 1)
+            except ValueError:
+                pass
+    for d in (paths, wpaths):
+        if d:
+            shifted = {(k + 1 if isinstance(k, int) else k): v for k, v in d.items()}
+            d.clear()
+            d.update(shifted)
+
+
+def standing_start_lap(game, session_type):
+    """The lap number driven from a standstill, or None when no lap is.
+
+    A race starts from the grid. So does a Forza Motorsport hotlap (Rivals),
+    unlike an F1 time trial, which starts on a flying run-up: its first lap
+    carries the launch, seconds slower than any lap after it, and judging it
+    as pace — in the consistency grade, the pace trend, the coaching notes —
+    marks the driver down for the format. It is treated like an out-lap.
+    Always lap 1: the games that count from 0 (Forza, F1 2017) are
+    renumbered as they are parsed (_renumber), so a parsed session's first
+    lap is 1 in every game.
+    """
+    stype = (session_type or "").strip().lower()
+    g = (game or "").strip().lower()
+    if stype == "race" or (g == "fm" and stype == "hotlap"):
+        return 1
+    return None
+
+
 def consistency_excluded_laps(events, last_lap=None, session_type=None,
-                              clean_laps=None):
+                              clean_laps=None, game=None):
     """
     Lap numbers whose times are not representative for consistency
     analysis: laps with a pit entry/exit, laps inside an SC/VSC period,
-    and — in race sessions — lap 1 (standing start and first-lap
-    traffic, never representative of race pace). Used by the scan's
+    and the standing-start lap (standing_start_lap: a race's first lap,
+    and a Forza Motorsport hotlap's). Used by the scan's
     clean_std_dev and grading.session_facts() (both must agree).
     events — dicts with 'type' and 'lap_num' keys. last_lap — highest
     lap number, for an SC/VSC never seen clearing. clean_laps — clean
@@ -517,8 +576,9 @@ def consistency_excluded_laps(events, last_lap=None, session_type=None,
     if clean_laps is not None:
         _drop_on_pace_pit_tags(reasons, clean_laps)
     excluded = set(reasons)
-    if (session_type or '').strip().lower() == 'race':
-        excluded.add(1)
+    start = standing_start_lap(game, session_type)
+    if start is not None:
+        excluded.add(start)
     return excluded
 
 
@@ -527,10 +587,17 @@ def classify_laps(session):
     Lap number → why that lap is not a representative push lap:
       'in' / 'out' / 'in/out' — pit entry, exit, or both on one lap
       'sc'       — inside a Safety Car / VSC window
-      'start'    — race lap 1 (standing start, first-lap traffic)
-      'cooldown' — deliberate slow lap between push laps (non-race)
+      'start'    — the standing-start lap: a race's first lap (and its
+                   traffic), or a Forza Motorsport hotlap's first lap
+      'cooldown' — deliberate slow lap between push laps (practice /
+                   qualifying: tyre prep, ERS recharge)
+      'slow'     — the same push → slow → push pattern in a time trial,
+                   where there is nothing to cool down for: a mistake,
+                   spin or run-off the game did not invalidate. Not a
+                   push lap either way, but a driving error rather than a
+                   plan — see cooldown_laps().
     Laps absent from the dict are representative. Priorities: pit > sc >
-    start > cooldown. Agrees with the consistency exclusions used by
+    start > cooldown/slow. Agrees with the consistency exclusions used by
     scan_session() and grading.session_facts().
     """
     laps  = session.get('laps') or []
@@ -542,15 +609,17 @@ def classify_laps(session):
     classes = _pit_sc_lap_reasons(session.get('events') or [],
                                   max(nums, default=None))
     _drop_on_pace_pit_tags(classes, clean)
-    if stype == 'race' and 1 in nums:
-        classes.setdefault(1, 'start')
+    start = standing_start_lap(session.get('game'), stype)
+    if start is not None and start in nums:
+        classes.setdefault(start, 'start')
 
     eligible = [(lap['num'], lap['time']) for lap in laps
                 if lap.get('num') is not None and lap.get('time') is not None
                 and lap.get('valid', True) and not lap.get('rewinds', 0)
                 and lap['num'] not in classes]
+    slow_class = 'slow' if stype == 'hotlap' else 'cooldown'
     for num in cooldown_laps(eligible, stype, set(classes)):
-        classes[num] = 'cooldown'
+        classes[num] = slow_class
     return classes
 
 
@@ -567,11 +636,18 @@ _PACE_BAND = 0.01
 
 def cooldown_laps(ordered, session_type=None, blocked=()):
     """
-    Cool-down laps in qualifying / practice / hotlap running: deliberate
-    slow laps (tyre prep, ERS recharge) sandwiched between push laps —
-    push → slow → push. They are clean laps driven slowly on purpose, so
-    the consistency maths must not read them as inconsistency. Race
-    sessions return empty: a slow race lap is real.
+    Slow laps sandwiched between push laps — push → slow → push. They are
+    clean laps that are not push laps, so the consistency maths must not
+    read them as inconsistency. Race sessions return empty: a slow race
+    lap is real.
+
+    WHY it was slow is session-dependent, and classify_laps() labels it
+    accordingly: in qualifying / practice it is deliberate (tyre prep, ERS
+    recharge); in a time trial nothing needs cooling down — no tyre wear,
+    no fuel to save, full ERS every lap, no out/in laps — so a slow lap is
+    a lap that went wrong (a mistake, spin or run-off the game did not
+    invalidate). Either way it is not representative pace; only the
+    coaching read of it differs.
 
     ordered — [(lap_num, time), ...] in running order, clean
     consistency-eligible laps only (pit/SC laps already removed).
@@ -655,6 +731,7 @@ def _parse_typed(csv_text, filename=""):
     if date is None:
         date, _, _ = _parse_filename(filename)
 
+    _renumber(game, lap_rows, event_rows, paths, wpaths)
     lap_rows = _remove_rewinds(lap_rows)
     laps = [_build_lap(r) for r in lap_rows]
     laps, best_lap_time = _apply_flags(laps)
@@ -766,7 +843,7 @@ def _scan_best(timed_rows):
             _float(best_row, 's2'), _float(best_row, 's3'))
 
 
-def _scan_facts(timed, events=(), session_type=None):
+def _scan_facts(timed, events=(), session_type=None, game=None):
     """
     Session-grading facts over [(time, row), ...] — the valid_lap_count /
     clean_lap_count / clean_std_dev / theo_time / rewind_count /
@@ -797,7 +874,8 @@ def _scan_facts(timed, events=(), session_type=None):
                     if n is not None), default=None)
     pit_sc    = consistency_excluded_laps(
         events, last_lap, session_type,
-        [(_int(row, 'lap_num'), t) for t, row in clean])
+        [(_int(row, 'lap_num'), t) for t, row in clean],
+        game=game)
     sidx      = _stint_indices(row.get('tyre_compound') for _, row in timed)
     eligible  = [(_int(row, 'lap_num'), t, sidx[i])
                  for i, (t, row) in enumerate(timed)
@@ -883,9 +961,13 @@ def _scan_typed(content, filename):
     paths     = {}   # lap_num -> [offset metres] from P rows
     flags     = {}   # X rows — post-session driver flags (last wins)
     note      = ''   # N rows — post-session driver note (last wins)
+    verdicts  = _Verdicts()
+    lap_rows  = []   # every L row, for V rows to find theirs
     for line in content.split('\n'):
         s = line.strip()
-        if s.startswith('X,'):
+        if s.startswith('V,'):
+            verdicts.on_verdict(s.split(','), lap_rows)
+        elif s.startswith('X,'):
             parts = s.split(',', 2)
             if len(parts) >= 3:
                 flags[parts[1]] = parts[2]
@@ -922,6 +1004,8 @@ def _scan_typed(content, filename):
             grid.append(dict(zip(gh, s.split(',')[1:])))
         elif s.startswith('L,') and hh:
             row = dict(zip(hh, s.split(',')[1:]))
+            lap_rows.append(row)
+            verdicts.on_lap(row)
             try:
                 t = float(row.get('lap_time', '') or '')
                 if t > 0:
@@ -958,6 +1042,7 @@ def _scan_typed(content, filename):
     if date is None:
         date, _, _ = _parse_filename(filename)
 
+    _renumber(game, [row for _, row in timed], events, paths)
     best_lap, best_s1, best_s2, best_s3 = _scan_best(timed)
 
     # Player's final classification: the R row whose name matches driver_name.
@@ -982,7 +1067,8 @@ def _scan_typed(content, filename):
                 start_position = _int(g, 'position')
                 break
 
-    facts = _scan_facts(timed, events, session_type)
+    facts = _scan_facts(timed, events, session_type,
+                        game=(meta.get('game') or '').strip())
     if not _rewinds_reliable('t' in eh, [e['type'] for e in events]):
         facts['rewind_count'] = None
 
@@ -1185,6 +1271,49 @@ def _scan_flat_summary(content, filename):
 # Typed-row parsing (mirrors the reference snippet in session-log-format.md)
 # ---------------------------------------------------------------------------
 
+class _Verdicts:
+    """The driver's lap verdicts (V rows, v0.154.0+) applied to L rows in
+    file order, so every reader marks the same laps.
+
+    Lap numbers repeat within a session (F1 qualifying restarts the count for
+    each run), so a V row names its lap by scope as well as number: `next`
+    applies to the next L row of that number — the lap was still running when
+    the driver flagged it — and `last` to the most recent one already written.
+    Last wins. An undo (`0`) withdraws only the driver's flag: a lap the game
+    invalidated stays invalid.
+    """
+
+    def __init__(self):
+        self._pending = {}
+
+    def on_lap(self, row):
+        n = (row.get("lap_num") or "").strip()
+        if n in self._pending:
+            _set_verdict(row, self._pending.pop(n))
+
+    def on_verdict(self, parts, lap_rows):
+        if len(parts) < 3:
+            return
+        n = parts[1].strip()
+        verdict = parts[2].strip() == "1"
+        scope = parts[3].strip() if len(parts) >= 4 else "last"
+        if scope == "next":
+            self._pending[n] = verdict
+            return
+        for row in reversed(lap_rows):
+            if (row.get("lap_num") or "").strip() == n:
+                _set_verdict(row, verdict)
+                return
+
+
+def _set_verdict(row, invalid):
+    if "_game_invalid" not in row:
+        row["_game_invalid"] = (row.get("invalid") or "").strip()
+    row["driver_invalid"] = "1" if invalid else ""
+    row["invalid"] = "1" if (invalid or row["_game_invalid"] == "1") \
+        else row["_game_invalid"]
+
+
 def _parse_typed_rows(csv_text):
     meta      = {}
     grid      = []
@@ -1208,6 +1337,7 @@ def _parse_typed_rows(csv_text):
     note_at   = ""
     paths     = {}   # lap_num -> [offset metres per station] from P rows
     wpaths    = {}   # lap_num -> [(x, z) metres] driven path from W rows
+    verdicts  = _Verdicts()
     gh = hh = rh = eh = []
 
     reader = csv.reader(io.StringIO(csv_text.strip()))
@@ -1246,7 +1376,10 @@ def _parse_typed_rows(csv_text):
         elif t == "RH": rh = row[1:]
         elif t == "EH": eh = row[1:]
         elif t == "G":  grid.append(dict(zip(gh, row[1:])))
-        elif t == "L":  lap_rows.append(dict(zip(hh, row[1:])))
+        elif t == "L":
+            lap_rows.append(dict(zip(hh, row[1:])))
+            verdicts.on_lap(lap_rows[-1])
+        elif t == "V":  verdicts.on_verdict(row, lap_rows)
         elif t == "R":  standings.append(dict(zip(rh, row[1:])))
         elif t == "E":  events.append(dict(zip(eh, row[1:])))
         elif t == "Z":  summary[row[1]] = row[2]
@@ -1444,6 +1577,7 @@ def _build_lap(row):
         "s2":             _float(row, "s2"),
         "s3":             _float(row, "s3"),
         "valid":          invalid_val != 1,
+        "driver_invalid": (row.get("driver_invalid") or "") == "1",
         "rewinds":        rewinds_val,
         "restarts":       0,   # filled in from restart events in _parse_typed
         "lap_flag":       None,

@@ -344,10 +344,18 @@ class DebriefOverlay:
             self._answers = {}
 
 
+# A tap landing this soon after a question appears is not an answer to it: it
+# is the finger that brought the screen up (END SESSION sits in the same
+# corner as SKIP), a touchscreen bounce off the previous answer, or a second
+# tap made while the Pi was still closing the log.
+_TAP_GUARD_S = 0.4
+
+
 def run_debrief_screen(screen: pygame.Surface, questions: list, sub: str,
                        flip: bool = False, fps: int = 30) -> dict:
     """Blocking debrief flow. Returns {question_id: answer_id} — possibly
     partial (skip keeps earlier answers) or empty."""
+    import time
     from sessionlog.debrief import revise_after_feeling
 
     answers: dict = {}
@@ -361,6 +369,7 @@ def run_debrief_screen(screen: pygame.Surface, questions: list, sub: str,
         question = questions[idx]
         view = DebriefScreen(question, idx + 1, len(questions),
                              sub if idx == 0 else "")
+        shown_at = time.monotonic()
         answered = False
         while not answered:
             for event in pygame.event.get():
@@ -369,6 +378,8 @@ def run_debrief_screen(screen: pygame.Surface, questions: list, sub: str,
                 if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
                     return answers
                 if event.type == pygame.MOUSEBUTTONUP:
+                    if time.monotonic() - shown_at < _TAP_GUARD_S:
+                        continue
                     hit = view.hit(flip_pos(event.pos, flip))
                     if hit == "skip":
                         return answers

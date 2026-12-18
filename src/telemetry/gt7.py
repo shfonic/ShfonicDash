@@ -31,6 +31,7 @@ import logging
 import socket
 import struct
 import threading
+import time
 
 from telemetry.base import TelemetrySource, TelemetryData
 from telemetry import salsa20
@@ -141,6 +142,9 @@ class GT7Telemetry(TelemetrySource):
                 continue
             except OSError:
                 break
+            # Stamped before decryption: a packet that fails to decrypt still
+            # proves the console is sending, which is all this answers.
+            self._last_packet = time.monotonic()
             if self._recorder:
                 self._recorder.write(raw)
             if not self._locked:

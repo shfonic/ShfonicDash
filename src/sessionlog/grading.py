@@ -696,7 +696,8 @@ def session_facts(session):
                    default=None)
     pit_sc    = consistency_excluded_laps(
         session.get('events') or [], last_lap, session.get('session_type'),
-        [(lap.get('num'), lap.get('time')) for lap in clean])
+        [(lap.get('num'), lap.get('time')) for lap in clean],
+        game=session.get('game'))
     sidx      = _stint_indices(lap.get('tyre_compound') for lap in timed)
     eligible  = [(lap['num'], lap['time'], sidx[i])
                  for i, lap in enumerate(timed)

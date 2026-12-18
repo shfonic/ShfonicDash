@@ -67,8 +67,9 @@ Files use a **typed-row CSV** format. The first column of every row is a row typ
 | `E` | In-session event — written in real time as events occur, interleaved between `L` rows. |
 | `Z` | Session summary statistic — key/value pair, written once after `R` rows at session close. |
 | `D` | Driver debrief answer — `D,<question_id>,<answer_id>`. Appended after the `Z` rows once the session has closed (the post-session questionnaire runs after the summary screen), so a file may gain `D` rows after first being read. v0.6.0+ |
-| `P` | Racing-line offset profile for one completed lap — `P,<lap_num>,<o0>,<o1>,…`. Written interleaved with `L` rows (after the lap's `L` row) for any F1 session at a track with a recorded racing line (all session types since v0.61.0; F1 hotlap/qualifying only in v0.26.0–v0.60.x). v0.26.0+ |
-| `W` | Raw driven path for one completed lap — `W,<lap_num>,<x0>,<z0>,<x1>,<z1>,…` in world decimetres, one `(x, z)` point per station (200 stations). Written interleaved with `L` rows (after the lap's `L` row) for any F1 session — **independent of whether a track map is recorded**, unlike the `P` row. The raw path is in the game's own world coordinates, so it draws on its own with no track map and lines up automatically when a map is recorded later; it also never distorts if the racing line is re-recorded. v0.74.0+ |
+| `P` | Racing-line offset profile for one completed lap — `P,<lap_num>,<o0>,<o1>,…`. Written interleaved with `L` rows (after the lap's `L` row) for any F1 or Forza Motorsport session at a track with a recorded racing line for the driven class (all session types since v0.61.0; F1 hotlap/qualifying only in v0.26.0–v0.60.x; Forza Motorsport since v0.147.0, where a frame's station comes from projection onto the racing line because the game reports no lap distance). v0.26.0+ |
+| `W` | Raw driven path for one completed lap — `W,<lap_num>,<x0>,<z0>,<x1>,<z1>,…` in world decimetres, one `(x, z)` point per station (200 stations). Written interleaved with `L` rows (after the lap's `L` row) for any F1 session, and any Forza Motorsport session since v0.147.0 (stations by the car's own odometer, since the game reports no lap distance) — **independent of whether a track map is recorded**, unlike the `P` row. The raw path is in the game's own world coordinates, so it draws on its own with no track map and lines up automatically when a map is recorded later; it also never distorts if the racing line is re-recorded. v0.74.0+ |
+| `V` | The driver's verdict on a lap — `V,<lap_num>,<1|0>,<scope>`. Written **in session**, the moment the driver invalidates a lap from the cockpit (the double-tap lap menu, v0.154.0), and again with `0` for an undo; last wins. `scope` says which lap a number means, because lap numbers repeat within a session (F1 qualifying restarts the count for each run): `next` — the lap was still running, so the verdict applies to the **next** `L` row of that number; `last` — it applies to the **most recent** `L` row of that number already written (missing = `last`). A lap with a `1` verdict is invalid everywhere a game-invalidated lap is — PBs, theoretical best, grades, records, trophies — and parsers report it as `valid: false` with `driver_invalid: true`. A `0` withdraws only the driver's flag: a lap the game invalidated stays invalid. The logger also writes the lap's own `L` row `invalid=1` when the verdict came while it ran, and counts verdicts in `Z,invalid_laps`. |
 | `X` | Post-session driver flag — `X,<flag>,<value>`. Appended to the closed file when the driver reviews the session in the companion. Currently one flag: `excluded` (`1`/`0`). Repeats allowed, **last wins**. v0.113.0+ |
 | `N` | Driver note — `N,<written_at>,<text>`. The driver's own free-text reflection on the session, appended (and re-appended when edited) after close. Repeats allowed, **last wins**; an empty text clears it. v0.113.0+ |
 | `F` | Driver-selected session focus — `F,<focus_id>`. Written once, near the top of the file, when the driver taps a focus chip on the pre-session card. The chip set is session-type-specific: lap sessions offer `faster`, `consistency`, `clean`, `just_drive`; races offer `clean_race`, `positions`, `race_pace`, `manage` (v0.62.0+). The summary reports how the session tracked against it. Absent when no focus was chosen. v0.35.0+ |
@@ -304,6 +305,8 @@ written.
 |-------|-------------|
 | `formula1` | F1 2025 car |
 | `formula1_2026` | F1 2026 regulation car (DLC) |
+| `formula1_2017` | F1 2017 regulation car |
+| `formula1_classic` | Classic F1 car (F1 2017 classic roster) |
 | `f2` | Formula 2 |
 | `formula_ford` | Formula Ford (PC2) |
 | `gt3` | GT3 class |
@@ -317,6 +320,7 @@ written.
 | Value | Game |
 |-------|------|
 | `f1_25` | F1 2025 (EA Sports) |
+| `f1_17` | F1 2017 (Codemasters, legacy UDP format) |
 | `pcars2` | Project CARS 2 |
 | `fh6` | Forza Horizon series |
 | `fm` | Forza Motorsport series |
@@ -413,6 +417,24 @@ Returns the raw CSV file. `Content-Type: text/csv; charset=utf-8`.
 
 Pushes a session CSV **to** the dashboard — used by the companion for sessions the Pi never logged itself (AC/ACC screenshot imports). The filename must match `session_*.csv`, the body must be a typed-row CSV (starts with `S,`), and uploads are capped at 2 MB. Same-named files are the same session, so re-pushing overwrites harmlessly. Responds `201 {"ok": true, "filename": ...}`; pushed files are marked synced (they never count toward the sync badge) and the records index picks them up on its next scan.
 
+### `GET /changes.json?since=<seq>&epoch=<id>` (v0.138.0+)
+
+What changed since a cursor, so a client need not compare the whole archive on every sync. Bearer-authenticated like the rest of the API, and **added beside `/index.json`, never in place of it** — a client that predates it keeps using the index, and a newer client falls back to the index whenever this route is missing (an older Pi) or says `reset`.
+
+```json
+{"epoch": "3f9c…", "seq": 1287, "reset": false,
+ "sessions": [{"filename": "session_20261206_1900_practice.csv", "op": "put", "hash": "a1b2c3d4e5f60718"},
+              {"filename": "session_20261130_2010_race.csv", "op": "delete", "hash": ""}],
+ "tracks":   [{"filename": "f1-25_spa.json", "op": "put", "hash": "…"}],
+ "server_time": "2026-12-06T19:40:00"}
+```
+
+- **One entry per file**, the latest operation since `since`. `hash` is the same 16-hex-character sha256 `/index.json` serves, so it can be compared against a hash computed under the full sync.
+- **`seq`** is the cursor to send next time; it only ever increases.
+- **`reset: true`** means the cursor cannot be trusted — no `epoch` sent, a different `epoch` (the journal was recreated: deleted, or a restore onto a new card), or a `since` greater than `seq`. The client should do one full comparison against `/index.json?all=1` and keep the returned `epoch`/`seq`. Ask for the cursor **before** the full comparison, so anything changing during it carries a later number.
+- **Changes are detected, not reported**: on each request the Pi stats every session and track file (modified time + size) and hashes only those whose stat moved, so every write path — including a file copied onto the Pi by hand — is caught without each writer logging itself. A touched-but-unchanged file is not a change. The journal lives in `logs/.sync.db` (`core/sync_journal.py`); an unreadable directory never reports files deleted.
+- **The whole archive**, not the share window — the same scope as `/index.json?all=1`.
+
 ### Share window (v0.1.140+)
 
 `/index.json` only lists sessions from the configured share window (Pi DATA tab: last 1 / 7 / 30 days, or ALL; default 7 days), judged by the date in the filename. This bounds what clients see — and the per-request work on the Pi — when `logs/` holds hundreds of sessions. Direct `GET /<filename>.csv` still works for any session regardless of the window, so a client that already knows a filename can always (re-)download it.
@@ -443,6 +465,7 @@ The JSON/CSV API endpoints above stay **Bearer-only** — the web cookie never a
 - **Restart lap (F1 Time Trial):** also jumps `lap_time` backwards on the same lap, but the car lands *before* the S/F line (negative lap distance, lap clock at 0) instead of mid-lap. Logged as a `restart` event, not counted in the lap's `rewinds` column — the attempt that eventually completes is a clean full lap. A restart also clears any pending invalid flag from the abandoned attempt.
 - **Pit stops / garage visits (v0.1.133+):** entering the pits (practice tyre change, return to garage) teleports the car, which jumps `lap_time` backwards exactly like a flashback. While the game reports the car in the pits (plus the first tick after leaving), backwards jumps are swallowed — they produce **no** `rewind`/`restart` events and don't increment the `rewinds` lap column. The pit visit itself is recorded as a `pit_in`/`pit_out` pair. Lap completions still fire in the pit lane, so racing pit stops count laps normally. Files written before v0.1.133 contain spurious `rewind`/`restart` events around pit stops.
 - **Lap 0 / out-laps:** Only laps where `lap_number ≥ 1` at the time of completion are logged. The first lap (outlap) is logged once it crosses the line if `last_lap > 0`.
+- **Zero-based games (Forza Motorsport, Forza Horizon, F1 2017):** these games count the first lap as `0`, and the file keeps the game's own numbering — `L`, `E`, `P`, `W` and `V` rows all name laps that way. **`sessionlog.parser` renumbers them by one as it reads** (both `parse()` and `scan_session()`), so a parsed session counts laps from 1 in every game, as each game's HUD does, and `standing_start_lap()` is always lap 1. A consumer reading the file directly must apply the same `+1` for these games before showing a lap number (`parser.ZERO_BASED_LAP_GAMES`).
 - **Tyre temps at lap end:** The values captured are the surface temps from the last telemetry frame before the lap boundary, not an average over the lap.
 - **Fuel:** `fuel_remaining` is a point-in-time snapshot, not averaged. `fuel_per_lap` is the game's own rolling average.
 - **`car_name` and `track` at session open:** These `S` rows are written when the session file is first created. If the telemetry source hasn't yet received the relevant packets (participant data for `car_name`, session packet for `track`), these fields may be empty in the file even though the game is running.

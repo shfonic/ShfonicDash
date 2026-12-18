@@ -21,6 +21,7 @@ import os
 import pygame
 
 from core.session_history import SessionHistory
+from sessionlog import track_match
 from core.track_recorder import Phase, State, TrackMap, TrackRecorder, _slug
 
 
@@ -42,6 +43,7 @@ _RACE_COL  = (120, 230, 140)    # accepted racing line
 _ATTEMPT   = (60, 96, 70)       # faint racing-line attempts
 _CURRENT   = (255, 232, 90)     # the line being driven right now
 _PIT_COL   = (200, 120, 230)    # pit lane
+_TRIAL_MAP = (80, 96, 120)      # the other game's map, shown under a trial lap
 _SF_COL    = (240, 240, 240)    # start/finish line
 _CAR       = (255, 70, 70)
 _SECTOR    = (235, 205, 70)
@@ -80,6 +82,11 @@ class TrackRecorderDashboard:
         self._existing_map = None       # TrackMap found on disk, awaiting a choice
         self._existing_path = ""
         self._existing_resolved = False  # the prompt has been answered / dismissed
+        # A map for this circuit recorded under ANOTHER game id. Offered only
+        # when this game has none of its own — driving a lap is how we find out
+        # whether the layout is the same, rather than assuming either way.
+        self._foreign_map = None
+        self._foreign_name = ""
         pygame.font.init()
         self._font_lg = pygame.font.SysFont(None, 34)
         self._font_md = pygame.font.SysFont(None, 26)
@@ -87,6 +94,13 @@ class TrackRecorderDashboard:
         self._font_dbg = pygame.font.SysFont("monospace", 15)
 
     # ── App-facing surface (mirrors DashboardManager) ─────────────────────
+
+    @property
+    def active_flag(self) -> str:
+        """Never a flag: recording is not a driven session. Present because
+        the App loop reads it unconditionally off whatever is standing in
+        for the manager."""
+        return ""
 
     @property
     def session(self) -> SessionHistory:
@@ -101,6 +115,13 @@ class TrackRecorderDashboard:
         """Stand-in for the manager's race-end state — always None. A recording
         run has no classification to wait for."""
         return None
+
+    @property
+    def pit_phase(self) -> int:
+        """Stand-in for the manager's pit-entry phase — always none. The
+        recorder's own pit pass drives through the lane on purpose, and a
+        full-screen speed readout would hide the trace being recorded."""
+        return 0
 
     def update(self, data) -> None:
         self._data = data
@@ -124,6 +145,7 @@ class TrackRecorderDashboard:
         fname = f"{_slug(rec.game)}_{_slug(rec.track_name)}.json"
         path = os.path.join(self._tracks_dir, fname)
         if not os.path.isfile(path):
+            self._find_foreign(rec)
             return
         try:
             with open(path, encoding="utf-8") as fh:
@@ -133,6 +155,43 @@ class TrackRecorderDashboard:
             log.exception("failed to read existing track map %s", path)
             self._existing_resolved = True   # don't retry a broken file every frame
 
+    def _find_foreign(self, rec) -> None:
+        """A map of this circuit recorded under a different game id.
+
+        Circuits outlive the games that ship them: the same corner sequence can
+        already be on disk from another title, and re-driving forty minutes of
+        edges, line and pit lane for a layout that hasn't changed is wasted.
+        But it might have changed, so this only *offers* — the driver tries it
+        with a lap and the comparison decides.
+        """
+        if self._foreign_map is not None:
+            return
+        want = (rec.track_name or "").strip().lower()
+        try:
+            names = sorted(os.listdir(self._tracks_dir))
+        except OSError:
+            return
+        for name in names:
+            if not name.endswith(".json"):
+                continue
+            try:
+                with open(os.path.join(self._tracks_dir, name),
+                          encoding="utf-8") as fh:
+                    data = json.load(fh)
+            except (OSError, ValueError):
+                continue
+            if not isinstance(data, dict):
+                continue
+            if ((data.get("track") or "").strip().lower() == want
+                    and (data.get("game") or "") != rec.game):
+                try:
+                    self._foreign_map = TrackMap.from_dict(data)
+                    self._foreign_name = name
+                except Exception:
+                    log.exception("failed to read track map %s", name)
+                    continue
+                return
+
     def handle_event(self, event) -> None:
         if event.type == pygame.MOUSEBUTTONUP:
             self._on_tap(event.pos)
@@ -141,6 +200,10 @@ class TrackRecorderDashboard:
         pass
 
     def set_session(self, session) -> None:
+        pass
+
+    def set_rim_active(self, live: bool, now: float = None) -> None:
+        # The recorder's trace has nothing the rim duplicates.
         pass
 
     # ── Interaction ───────────────────────────────────────────────────────
@@ -176,6 +239,15 @@ class TrackRecorderDashboard:
             rec.redrive(Phase.RACING)
         elif action == "redrive_pit":
             rec.redrive_pit()
+        elif action == "mark_sectors":
+            rec.start_sector_marks()
+        elif action == "mark_sector":
+            note = rec.mark_sector()
+            if note:
+                self._notes = [note]
+                self._note_ttl = 90
+        elif action == "cancel_sectors":
+            rec.cancel_sector_marks()
         elif action == "discard":
             rec.discard_all()
             self._saved_path = ""
@@ -186,6 +258,20 @@ class TrackRecorderDashboard:
                 rec.load_existing(self._existing_map)
             self._existing_resolved = True
         elif action == "rerecord":
+            self._existing_resolved = True
+        elif action == "try_existing":
+            if self._foreign_map is not None:
+                rec.start_trial(self._foreign_map)
+        elif action == "record_new":
+            self._foreign_map = None
+            self._existing_resolved = True
+        elif action == "adopt_trial":
+            rec.adopt_trial(source_name=self._foreign_name)
+            self._foreign_map = None
+            self._existing_resolved = True
+        elif action == "reject_trial":
+            rec.reject_trial()
+            self._foreign_map = None
             self._existing_resolved = True
         elif action == "restart":
             rec.restart()
@@ -214,6 +300,17 @@ class TrackRecorderDashboard:
             pts += a
         pts += rec.current_line
         pts += rec.pit_lane
+        # During a trial nothing has been captured, so fit to the map being
+        # tried — otherwise the screen is blank for the whole lap, which is
+        # exactly when the driver wants to see where they are against it.
+        if rec.is_trial and rec.trial_map is not None:
+            tm = rec.trial_map
+            pts += [tuple(q) for q in (tm.left_edge or [])]
+            pts += [tuple(q) for q in (tm.right_edge or [])]
+            if not (tm.left_edge or tm.right_edge):
+                for ln in (tm.lines or {}).values():
+                    pts += [tuple(q) for q in (ln.get("racing_line") or [])]
+                    break
         if rec.sf_line.get("pos"):
             pts.append(tuple(rec.sf_line["pos"]))
         return pts
@@ -255,6 +352,18 @@ class TrackRecorderDashboard:
     def _show_prompt(self) -> bool:
         return self._existing_map is not None and not self._existing_resolved
 
+    def _show_try_prompt(self) -> bool:
+        """Offer the other game's map only before anything has been driven and
+        only when this game has none of its own."""
+        return (self._foreign_map is not None and not self._existing_resolved
+                and self._existing_map is None
+                and self.recorder.is_untouched)
+
+    def _show_verdict(self) -> bool:
+        return (self.recorder.is_trial
+                and self.recorder.state == State.REVIEW
+                and self.recorder.trial_result is not None)
+
     def _bottom_reserved(self) -> int:
         """Vertical space (incl. bottom margin) the button area needs, so the
         map plot fits above it. The DONE edit grid is two rows tall."""
@@ -273,6 +382,10 @@ class TrackRecorderDashboard:
         self._draw_debug(surface)
         if self._show_prompt():
             self._draw_existing_prompt(surface)
+        elif self._show_try_prompt():
+            self._draw_try_prompt(surface)
+        elif self._show_verdict():
+            self._draw_verdict(surface)
         else:
             self._draw_buttons(surface)
 
@@ -284,6 +397,17 @@ class TrackRecorderDashboard:
 
     def _draw_track(self, surface, project) -> None:
         rec = self.recorder
+        # The map under trial sits underneath everything, dimmed — it is the
+        # thing being driven against, not something captured here.
+        if rec.is_trial and rec.trial_map is not None:
+            tm = rec.trial_map
+            self._poly(surface, project, tm.left_edge, _TRIAL_MAP, 1)
+            self._poly(surface, project, tm.right_edge, _TRIAL_MAP, 1)
+            for ln in (tm.lines or {}).values():
+                self._poly(surface, project, ln.get("racing_line") or [],
+                           _TRIAL_MAP, 2)
+                break
+            self._poly(surface, project, rec.trial_line, _RACE_COL, 2)
         # Faint racing-line attempts first (background).
         for a in rec.attempt_lines:
             self._poly(surface, project, a, _ATTEMPT, 1)
@@ -296,7 +420,13 @@ class TrackRecorderDashboard:
         if rec.state in (State.RECORDING, State.REVIEW):
             self._poly(surface, project, rec.current_line, _CURRENT, 2)
 
-        # Sector boundary dots.
+        # Sector lines the map will be saved with (hollow), then the marks
+        # being made right now (filled) — so re-marking shows old against new.
+        if rec.state == State.DONE or rec.sector_mode:
+            for m in rec.sectors:
+                if m.get("pos"):
+                    px, py = project(*m["pos"])
+                    pygame.draw.circle(surface, _SECTOR, (px, py), 7, 2)
         for m in rec.sector_marks:
             px, py = project(*m["pos"])
             pygame.draw.circle(surface, _SECTOR, (px, py), 5)
@@ -346,6 +476,16 @@ class TrackRecorderDashboard:
         surface.blit(rt, rt.get_rect(center=rrect.center))
         self._buttons.append((rrect, "restart"))
 
+        # A trial is not one of the recording phases and must not look like
+        # one: showing LEFT EDGE > RIGHT EDGE > RACING LINE here would say the
+        # driver is partway through a recording they have not started.
+        if self.recorder.is_trial:
+            chip = self._font_sm.render("TRYING " + (self._foreign_name or
+                                                     "AN EXISTING MAP"),
+                                        True, _STEP_CURRENT)
+            surface.blit(chip, (_MARGIN, cy - chip.get_height() // 2))
+            return
+
         # Phase chips, left to right, separated by ">".
         x = _MARGIN
         phases = self.recorder.phases
@@ -374,7 +514,13 @@ class TrackRecorderDashboard:
             self._draw_done_grid(surface)
             return
 
-        if rec.state == State.REVIEW:
+        if rec.sector_mode and rec.state == State.RECORDING:
+            # Big, because it is pressed at speed, as the car passes the
+            # game's sector board.
+            specs.append(("CANCEL", "cancel_sectors", (120, 70, 70)))
+            specs.append((f"MARK SECTOR {rec.sector_taps + 2}", "mark_sector",
+                          (150, 120, 40)))
+        elif rec.state == State.REVIEW:
             specs.append(("RE-DRIVE", "redo", (120, 70, 70)))
             if rec.phase == Phase.RACING and rec.can_finish_racing:
                 specs.append(("FINISH", "finish", (70, 110, 90)))
@@ -405,10 +551,13 @@ class TrackRecorderDashboard:
         gap = _MARGIN
         n = len(specs)
         total_w = self.width - 2 * _MARGIN
-        btn_w = (total_w - gap * (n - 1)) // n
+        # MARK takes most of the bar: it is the one aimed for at speed.
+        weights = [1 if a != "mark_sector" else 3 for _l, a, _c in specs]
+        unit = (total_w - gap * (n - 1)) / sum(weights)
         y = self.height - _BTN_H - _MARGIN
         x = _MARGIN
-        for label, action, colour in specs:
+        for (label, action, colour), wgt in zip(specs, weights):
+            btn_w = int(unit * wgt)
             rect = pygame.Rect(x, y, btn_w, _BTN_H)
             pygame.draw.rect(surface, colour, rect, border_radius=8)
             pygame.draw.rect(surface, _TEXT, rect, 1, border_radius=8)
@@ -424,16 +573,31 @@ class TrackRecorderDashboard:
         redoing the whole circuit."""
         rec = self.recorder
         pit_label = "REPLACE PIT" if rec.has_pit else "ADD PIT LANE"
+        pit_action = "redrive_pit"
+        pit_colour = (90, 70, 110)
+        if not rec.supports_pit:
+            # This game never says the car is in the pit lane, so a pit pass
+            # would wait for an entry it cannot see. Show why, take no taps.
+            pit_label, pit_action, pit_colour = "NO PIT DATA", None, (55, 55, 60)
         racing_label = "RE-DRIVE RACING" if rec.has_racing_line else "ADD RACING LINE"
         grid = [
             ("RE-DRIVE LEFT",   "redrive_left",   (40, 70, 120)),
             ("RE-DRIVE RIGHT",  "redrive_right",  (120, 80, 40)),
             (racing_label,      "redrive_racing", (45, 95, 60)),
-            (pit_label,         "redrive_pit",    (90, 70, 110)),
+            (pit_label,         pit_action,       pit_colour),
             ("DISCARD ALL",     "discard",        (120, 70, 70)),
             ("SAVE TRACK",      "save",           (70, 120, 90)),
         ]
-        cols = 3
+        # Sector lines are marked by hand only where the game reports none
+        # (Forza); F1 sends its sectors and the recorder takes them from it.
+        if rec.supports_sector_marks:
+            sector_label = "RE-MARK SECTORS" if rec.has_sectors else "MARK SECTORS"
+            sector_action, sector_colour = "mark_sectors", (130, 110, 40)
+            if not rec.can_mark_sectors:
+                # Nothing to mark against yet (no line and no edges).
+                sector_action, sector_colour = None, (55, 55, 60)
+            grid.insert(4, (sector_label, sector_action, sector_colour))
+        cols = 4 if len(grid) > 6 else 3
         total_w = self.width - 2 * _MARGIN
         btn_w = (total_w - _GRID_GAP * (cols - 1)) // cols
         grid_h = 2 * _GRID_BTN_H + _GRID_GAP
@@ -447,7 +611,8 @@ class TrackRecorderDashboard:
             pygame.draw.rect(surface, _TEXT, rect, 1, border_radius=8)
             txt = self._font_sm.render(label, True, _TEXT)
             surface.blit(txt, txt.get_rect(center=rect.center))
-            self._buttons.append((rect, action))
+            if action is not None:
+                self._buttons.append((rect, action))
 
     def _draw_existing_prompt(self, surface) -> None:
         """Centred card offered when a saved map for this track is found: EDIT it
@@ -487,6 +652,101 @@ class TrackRecorderDashboard:
         for i, (label, action, colour) in enumerate(
                 [("RE-RECORD", "rerecord", (90, 70, 70)),
                  ("EDIT", "edit_existing", (70, 120, 90))]):
+            rect = pygame.Rect(cx + gap + i * (btn_w + gap), by, btn_w, _BTN_H)
+            pygame.draw.rect(surface, colour, rect, border_radius=8)
+            pygame.draw.rect(surface, _TEXT, rect, 1, border_radius=8)
+            txt = self._font_md.render(label, True, _TEXT)
+            surface.blit(txt, txt.get_rect(center=rect.center))
+            self._buttons.append((rect, action))
+
+    def _draw_try_prompt(self, surface) -> None:
+        """Offered when another game already has this circuit: try that map with
+        one lap, or ignore it and record from scratch."""
+        tmap = self._foreign_map
+        cw, ch = 580, 230
+        cx = (self.width - cw) // 2
+        cy = (self.height - ch) // 2
+        card = pygame.Rect(cx, cy, cw, ch)
+        pygame.draw.rect(surface, _BANNER_BG, card, border_radius=12)
+        pygame.draw.rect(surface, _CURRENT, card, 2, border_radius=12)
+
+        title = self._font_lg.render("ALREADY MAPPED IN ANOTHER GAME", True, _TEXT)
+        surface.blit(title, (cx + 24, cy + 18))
+        sub = f"{tmap.track or 'Unknown'}   ·   recorded for {tmap.game or '?'}"
+        surface.blit(self._font_md.render(sub, True, _SUBTLE), (cx + 24, cy + 54))
+
+        for i, line in enumerate((
+                "Drive one lap and it will tell you whether the layout",
+                "is the same. Nothing is saved until you say so.")):
+            surface.blit(self._font_sm.render(line, True, _SUBTLE),
+                         (cx + 24, cy + 88 + i * 22))
+
+        gap = _MARGIN
+        btn_w = (cw - 3 * gap) // 2
+        by = cy + ch - _BTN_H - 20
+        for i, (label, action, colour) in enumerate(
+                [("RECORD NEW", "record_new", (90, 70, 70)),
+                 ("TRY THIS MAP", "try_existing", (70, 120, 90))]):
+            rect = pygame.Rect(cx + gap + i * (btn_w + gap), by, btn_w, _BTN_H)
+            pygame.draw.rect(surface, colour, rect, border_radius=8)
+            pygame.draw.rect(surface, _TEXT, rect, 1, border_radius=8)
+            txt = self._font_md.render(label, True, _TEXT)
+            surface.blit(txt, txt.get_rect(center=rect.center))
+            self._buttons.append((rect, action))
+
+    def _draw_verdict(self, surface) -> None:
+        """The answer, after a trial lap.
+
+        Deliberately not a bare percentage: a lap can sit 96% on the line and
+        still be missing a chicane, so the corners that disagree are named and
+        the headline is the verdict, not the number.
+        """
+        res = self.recorder.trial_result
+        verdict = res["verdict"]
+        ok = verdict == "match"
+        cw, ch = 600, 300
+        cx = (self.width - cw) // 2
+        cy = (self.height - ch) // 2
+        card = pygame.Rect(cx, cy, cw, ch)
+        pygame.draw.rect(surface, _BANNER_BG, card, border_radius=12)
+        pygame.draw.rect(surface, (70, 170, 110) if ok else _CURRENT, card, 2,
+                         border_radius=12)
+
+        heading = {"match": "SAME LAYOUT",
+                   "partial": "THE LAYOUT HAS CHANGED",
+                   "mismatch": "NOT THIS CIRCUIT",
+                   "different_frame": "CANNOT COMPARE"}.get(verdict, verdict.upper())
+        surface.blit(self._font_lg.render(heading, True, _TEXT), (cx + 24, cy + 18))
+        surface.blit(self._font_sm.render(
+            f"vs {self._foreign_name}", True, _SUBTLE), (cx + 24, cy + 52))
+
+        stats = (f"{res['on_track'] * 100:.0f}% on the line   ·   "
+                 f"typical {res['median_m']:.1f} m   ·   worst {res['max_m']:.1f} m")
+        surface.blit(self._font_md.render(stats, True, _TEXT), (cx + 24, cy + 80))
+
+        if verdict == "different_frame":
+            note = "The two recordings use different world coordinates."
+            surface.blit(self._font_sm.render(note, True, _SUBTLE),
+                         (cx + 24, cy + 112))
+        elif res["worst"]:
+            cap = "Agrees everywhere" if ok else "Disagrees at"
+            surface.blit(self._font_sm.render(cap + ":", True, _SUBTLE),
+                         (cx + 24, cy + 112))
+            for i, w in enumerate(res["worst"][:3]):
+                row = f"{w['label']}  —  {w['offset_m']:.1f} m"
+                colour = _TEXT if w["offset_m"] >= track_match.DIVERGED_M else _SUBTLE
+                surface.blit(self._font_sm.render(row, True, colour),
+                             (cx + 36, cy + 136 + i * 22))
+
+        gap = _MARGIN
+        btn_w = (cw - 3 * gap) // 2
+        by = cy + ch - _BTN_H - 20
+        # The safe option sits on the left in both cases, and USE THIS MAP is
+        # only the highlighted one when the lap actually agreed.
+        buttons = [("RECORD NEW", "reject_trial", (90, 70, 70)),
+                   ("USE THIS MAP", "adopt_trial",
+                    (70, 120, 90) if ok else (80, 80, 80))]
+        for i, (label, action, colour) in enumerate(buttons):
             rect = pygame.Rect(cx + gap + i * (btn_w + gap), by, btn_w, _BTN_H)
             pygame.draw.rect(surface, colour, rect, border_radius=8)
             pygame.draw.rect(surface, _TEXT, rect, 1, border_radius=8)

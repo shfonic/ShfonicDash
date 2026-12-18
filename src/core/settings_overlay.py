@@ -46,6 +46,12 @@ _Y_DATA_REBUILD    = 78                                   # rebuild btn → 120
 _Y_DATA_SEP        = 140
 _Y_DATA_RECORD_LBL = 152
 _Y_DATA_RECORD     = 168                                  # Show RECORD toggle → 208
+_Y_DATA_RIM_SEP    = 220
+_Y_DATA_RIM_LBL    = 232
+_Y_DATA_RIM        = 248                                  # rim display toggle → 288
+_Y_DATA_SHIFT_SEP  = 300
+_Y_DATA_SHIFT_LBL  = 312
+_Y_DATA_SHIFT      = 328                                  # shift lights toggle → 368
 
 # ── COMPANION tab y-offsets (web companion + Pythonista sync) ─────────────────
 _WEB_BTN_H        = 28
@@ -85,7 +91,11 @@ _TBTN_W   = (_PW - _TBTN_GAP * (len(THEME_ORDER) - 1)) // len(THEME_ORDER)
 _UBTN_GAP = 16
 _UBTN_W   = (_PW - _UBTN_GAP) // 2
 _Y_UNITS_BTN = _Y_SEP1 + 12
-_UNITS_BTN_H = _Y_SEP3 - _Y_UNITS_BTN - 12
+_UNITS_BTN_H = 200                                   # the Metric / Imperial cards
+# Temperature is its own choice, below the preset (units.set_temp_unit).
+_Y_TEMP_LBL  = _Y_UNITS_BTN + _UNITS_BTN_H + 16
+_Y_TEMP_BTN  = _Y_TEMP_LBL + 18
+_TEMP_BTN_H  = 52
 
 # ── Action button geometry ────────────────────────────────────────────────────
 _ABTN_GAP = 12
@@ -121,6 +131,8 @@ class SettingsOverlay:
             debrief_enabled: bool = True,
             screensaver_enabled: bool = True,
             record_button_enabled: bool = False,
+            rim_display: bool = False,
+            show_shift_lights: bool = True,
             show_sync_button: bool = False,
             web_app_mode: str = "menu",
             on_web_mode_change=None,
@@ -161,6 +173,8 @@ class SettingsOverlay:
         pending_debrief   = debrief_enabled
         pending_saver     = screensaver_enabled
         pending_record    = record_button_enabled
+        pending_rim       = rim_display
+        pending_shift     = show_shift_lights
         pending_show_sync = show_sync_button
         pending_web_mode  = web_app_mode if web_app_mode in ("off", "menu", "always") else "menu"
         current_url       = log_server_url
@@ -185,18 +199,21 @@ class SettingsOverlay:
             for event in pygame.event.get():
                 if event.type == pygame.QUIT:
                     return _out("quit", pending_flip, pending_theme, pending_accent,
-                                pending_units, pending_share, pending_window, pending_summary, pending_games, pending_debrief, pending_saver, pending_record, pending_web_mode, pending_show_sync)
+                                pending_units, pending_share, pending_window, pending_summary, pending_games, pending_debrief, pending_saver, pending_record, pending_web_mode, pending_show_sync,
+                                pending_rim, pending_shift)
 
                 elif event.type == pygame.KEYDOWN:
                     if event.key == pygame.K_ESCAPE:
                         return _out("dismiss", pending_flip, pending_theme, pending_accent,
-                                    pending_units, pending_share, pending_window, pending_summary, pending_games, pending_debrief, pending_saver, pending_record, pending_web_mode, pending_show_sync)
+                                    pending_units, pending_share, pending_window, pending_summary, pending_games, pending_debrief, pending_saver, pending_record, pending_web_mode, pending_show_sync,
+                                pending_rim, pending_shift)
 
                 elif event.type == pygame.MOUSEBUTTONDOWN:
                     pos = flip_pos(event.pos, pending_flip)
                     if not pygame.Rect(_CX, _CY, _CW, _CH).collidepoint(pos):
                         return _out("dismiss", pending_flip, pending_theme, pending_accent,
-                                    pending_units, pending_share, pending_window, pending_summary, pending_games, pending_debrief, pending_saver, pending_record, pending_web_mode, pending_show_sync)
+                                    pending_units, pending_share, pending_window, pending_summary, pending_games, pending_debrief, pending_saver, pending_record, pending_web_mode, pending_show_sync,
+                                pending_rim, pending_shift)
                     hit = _hit(rects, pos)
                     if hit and hit.startswith("tab:"):
                         tab = hit[4:]
@@ -210,6 +227,10 @@ class SettingsOverlay:
                         if t != pending_theme:
                             pending_theme = t
                             apply_theme(t)
+                    elif hit and hit.startswith("temp:"):
+                        # Applied live, like the preset; the caller saves
+                        # units.get_temp_unit() when settings closes.
+                        units.set_temp_unit(hit[5:])
                     elif hit and hit.startswith("units:"):
                         u = hit[6:]
                         if u != pending_units:
@@ -237,6 +258,10 @@ class SettingsOverlay:
                         pending_saver = not pending_saver
                     elif hit == "record":
                         pending_record = not pending_record
+                    elif hit == "rim":
+                        pending_rim = not pending_rim
+                    elif hit == "shift_lights":
+                        pending_shift = not pending_shift
                     elif hit == "show_sync":
                         pending_show_sync = not pending_show_sync
                     elif hit and hit.startswith("web:"):
@@ -289,7 +314,8 @@ class SettingsOverlay:
                             current_url = get_server_url()
                     elif hit in ("dismiss", "menu"):
                         return _out(hit, pending_flip, pending_theme, pending_accent,
-                                    pending_units, pending_share, pending_window, pending_summary, pending_games, pending_debrief, pending_saver, pending_record, pending_web_mode, pending_show_sync)
+                                    pending_units, pending_share, pending_window, pending_summary, pending_games, pending_debrief, pending_saver, pending_record, pending_web_mode, pending_show_sync,
+                                pending_rim, pending_shift)
 
                 elif event.type == pygame.MOUSEMOTION:
                     hovered = _hit(rects, flip_pos(event.pos, pending_flip))
@@ -299,7 +325,7 @@ class SettingsOverlay:
                        show_data_tabs, pending_share, current_url, pending_window,
                        rebuild_state, rebuilt_count, pending_summary, pending_games, pending_debrief,
                        pending_saver, pending_record, pending_web_mode, pending_show_sync,
-                       setup_state, setup_msg)
+                       setup_state, setup_msg, pending_rim, pending_shift)
             pygame.display.flip()
             clock.tick(30)
 
@@ -359,6 +385,9 @@ class SettingsOverlay:
             for i, sid in enumerate(units.UNIT_ORDER):
                 bx = px + i * (_UBTN_W + _UBTN_GAP)
                 rects[f"units:{sid}"] = pygame.Rect(bx, _CY + _Y_UNITS_BTN, _UBTN_W, _UNITS_BTN_H)
+            for i, tu in enumerate(units.TEMP_UNITS):
+                bx = px + i * (_UBTN_W + _UBTN_GAP)
+                rects[f"temp:{tu}"] = pygame.Rect(bx, _CY + _Y_TEMP_BTN, _UBTN_W, _TEMP_BTN_H)
 
         elif active_tab == "games":
             for i, game in enumerate(getattr(self, "_games", [])):
@@ -375,6 +404,16 @@ class SettingsOverlay:
             rects["record"] = pygame.Rect(
                 px + _PW - _FTGL_W,
                 _CY + _Y_DATA_RECORD + (_TGL_ROW_H - _FTGL_H) // 2,
+                _FTGL_W, _FTGL_H,
+            )
+            rects["rim"] = pygame.Rect(
+                px + _PW - _FTGL_W,
+                _CY + _Y_DATA_RIM + (_TGL_ROW_H - _FTGL_H) // 2,
+                _FTGL_W, _FTGL_H,
+            )
+            rects["shift_lights"] = pygame.Rect(
+                px + _PW - _FTGL_W,
+                _CY + _Y_DATA_SHIFT + (_TGL_ROW_H - _FTGL_H) // 2,
                 _FTGL_W, _FTGL_H,
             )
 
@@ -429,7 +468,8 @@ class SettingsOverlay:
               debrief_on: bool = True, screensaver_on: bool = True,
               record_on: bool = False, web_mode: str = "menu",
               show_sync: bool = False, setup_state: str = "idle",
-              setup_msg: str = ""):
+              setup_msg: str = "", rim_on: bool = False,
+              shift_on: bool = True):
         from dashboard.widgets import design_system as DS
 
         screen.blit(frozen, (0, 0))
@@ -497,6 +537,18 @@ class SettingsOverlay:
             for sid in units.UNIT_ORDER:
                 rect = rects[f"units:{sid}"]
                 self._draw_units_btn(screen, rect, sid, units_mode, hovered == f"units:{sid}")
+            lbl = self._font_label.render("TEMPERATURE", True, DS.TEXT3)
+            screen.blit(lbl, (px, _CY + _Y_TEMP_LBL))
+            names = {"C": "°C  CELSIUS", "F": "°F  FAHRENHEIT"}
+            for tu in units.TEMP_UNITS:
+                rect = rects[f"temp:{tu}"]
+                on = tu == units.get_temp_unit()
+                hov = hovered == f"temp:{tu}"
+                colour, width = ((DS.CYAN, 2) if on
+                                 else (DS.BORDER2, 1) if hov else (DS.BORDER, 1))
+                DS.draw_chamfered(screen, rect, colour, (0, 12, 0, 12), width=width)
+                t = self._font_btn.render(names[tu], True, DS.TEXT if on else DS.TEXT3)
+                screen.blit(t, t.get_rect(center=rect.center))
 
         elif active_tab == "games":
             lbl = self._font_label.render("GAMES SHOWN ON THE MENU", True, DS.TEXT3)
@@ -527,6 +579,35 @@ class SettingsOverlay:
             rc = self._font_btn.render("Show RECORD button", True, DS.TEXT2)
             screen.blit(rc, (px, _CY + _Y_DATA_RECORD + (_TGL_ROW_H - rc.get_height()) // 2))
             self._draw_toggle(screen, rects["record"], record_on, hovered == "record")
+
+            # Steering-wheel rim display. Here rather than on DISPLAY, which
+            # has no room left, and beside the RECORD pill because it is the
+            # same kind of switch: optional hardware, off for everyone who
+            # does not own any.
+            pygame.draw.line(screen, DS.BORDER,
+                             (px, _CY + _Y_DATA_RIM_SEP), (px + _PW, _CY + _Y_DATA_RIM_SEP))
+            wl = self._font_label.render("STEERING-WHEEL RIM DISPLAY", True, DS.TEXT3)
+            screen.blit(wl, (px, _CY + _Y_DATA_RIM_LBL))
+            wc = self._font_btn.render("Send car state to the rim", True, DS.TEXT2)
+            screen.blit(wc, (px, _CY + _Y_DATA_RIM + (_TGL_ROW_H - wc.get_height()) // 2))
+            self._draw_toggle(screen, rects["rim"], rim_on, hovered == "rim")
+
+            # The 7" screen's shift-light strip. A wheel with LEDs of its own
+            # (the RS50 has a strip built in) makes this a second copy, a
+            # few milliseconds out of step with the first. Hardware again,
+            # hence DATA.
+            pygame.draw.line(screen, DS.BORDER,
+                             (px, _CY + _Y_DATA_SHIFT_SEP),
+                             (px + _PW, _CY + _Y_DATA_SHIFT_SEP))
+            sl = self._font_label.render("SHIFT LIGHTS", True, DS.TEXT3)
+            screen.blit(sl, (px, _CY + _Y_DATA_SHIFT_LBL))
+            sc = self._font_btn.render(
+                "Show shift lights  (off if your wheel has its own)",
+                True, DS.TEXT2)
+            screen.blit(sc, (px, _CY + _Y_DATA_SHIFT
+                             + (_TGL_ROW_H - sc.get_height()) // 2))
+            self._draw_toggle(screen, rects["shift_lights"], shift_on,
+                              hovered == "shift_lights")
 
         elif active_tab == "companion":
             # ── Web companion (browser) — the general-public feature, up top ──
@@ -776,9 +857,10 @@ class SettingsOverlay:
         title_s = self._font_hdr.render(preset["name"], True, DS.TEXT if is_active else DS.TEXT3)
         screen.blit(title_s, title_s.get_rect(midtop=(rect.centerx, rect.y + 18)))
 
+        # Temperature is chosen on its own row below, not by the preset.
         rows = [
             ("Speed",         preset["speed"]),
-            ("Temperature",   preset["temp"]),
+            ("Distance",      "km" if sys_id == "metric" else "miles"),
             ("Tyre pressure", preset["pressure"]),
         ]
         row_y = rect.y + 18 + title_s.get_height() + 18
@@ -810,7 +892,9 @@ def _out(action: str, flip: bool, theme: str, accent_mode: str, units_mode: str,
          screensaver_enabled: bool = True,
          record_button_enabled: bool = False,
          web_app_mode: str = "menu",
-         show_sync_button: bool = False) -> dict:
+         show_sync_button: bool = False,
+         rim_display: bool = False,
+         show_shift_lights: bool = True) -> dict:
     return {
         "action":               action,
         "flip":                 flip,
@@ -826,6 +910,8 @@ def _out(action: str, flip: bool, theme: str, accent_mode: str, units_mode: str,
         "record_button_enabled": record_button_enabled,
         "web_app_mode":         web_app_mode,
         "show_sync_button":     show_sync_button,
+        "rim_display":          rim_display,
+        "show_shift_lights":    show_shift_lights,
     }
 
 

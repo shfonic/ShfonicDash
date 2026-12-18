@@ -1,5 +1,6 @@
 {
-    "name": "Forza Motorsport Practice",
+    "name": "Cockpit · Practice",
+    "description": "Delta and rev arc, sector times and your lap list",
     "skin": "hero",
     "groups": [
         {
@@ -122,11 +123,18 @@
             "full_labels": true
         },
         {
+            "type": "SectorTimesWidget",
+            "x": 64,
+            "y": 340,
+            "width": 672,
+            "height": 44
+        },
+        {
             "type": "LapListWidget",
             "x": 64,
-            "y": 342,
+            "y": 390,
             "width": 672,
-            "height": 126
+            "height": 80
         }
     ]
 }

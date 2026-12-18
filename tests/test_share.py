@@ -93,3 +93,41 @@ class TestDriverReflection:
         session['excluded'] = True
         txt = share.format_for_ai(session)
         assert 'add your own thoughts' in txt
+
+
+class TestSlowLapsInATimeTrial:
+    """A time trial has nothing to cool down for, so the brief must never
+    hand a slow lap to the coach as a deliberate cooldown — in a TT it is a
+    mistake, spin or run-off the game did not invalidate."""
+
+    @staticmethod
+    def _hotlap(*times):
+        rows = ['S,version,1', 'S,started_at,2026-07-17T19:11:00',
+                'S,game,f1_25', 'S,session_type,hotlap',
+                'S,car_class,formula1', 'S,track,Silverstone', LAP_HEADER]
+        rows += [f'L,{i},{t},,,,,,,,,,,,,0,0'
+                 for i, t in enumerate(times, start=1)]
+        return parse('\n'.join(rows) + '\n',
+                     'session_20260717_1911_hotlap.csv')
+
+    def test_slow_lap_is_coached_not_excused(self):
+        txt = share.format_for_ai(self._hotlap(90.0, 110.0, 88.0))
+        assert 'Treat as intentional' not in txt
+        assert 'battery-recharge' not in txt
+        assert 'Lap 2 was driven well off the pace' in txt
+        assert 'mistake, a spin or a trip down a run-off' in txt
+
+    def test_type_guidance_rules_cooldowns_out(self):
+        txt = share.format_for_ai(self._hotlap(90.0, 90.2))
+        assert 'no cool-down or recharge laps in a time trial' in txt
+        assert 'Treat as intentional' not in txt
+
+    def test_qualifying_still_gets_the_cooldown_read(self):
+        session = _session()
+        session['laps'].append({'num': 3, 'time': 110.0, 'valid': True,
+                                'rewinds': 0})
+        session['laps'].append({'num': 4, 'time': 90.6, 'valid': True,
+                                'rewinds': 0})
+        txt = share.format_for_ai(session)
+        assert 'deliberate cooldown' in txt
+        assert 'Treat as intentional' in txt

@@ -11,6 +11,55 @@ history remains in git.
 
 ---
 
+## [0.166.2] — Tile dashboards, a display on the wheel, and Forza Motorsport grows up (2026-12-18)
+
+Four months of work since 0.113.1, condensed. The full per-release detail is
+in git.
+
+- **Tile dashboards, now the default.** A new family of layouts — outlined
+  tiles, big figures, captions notched into the frame — for GT3, GT4 and GTE
+  cars in Forza Motorsport and Project CARS 2, F1, F1 2026 and F2. Every board
+  reads the same way along the bottom: the sector times, the lap time, and the
+  best lap they add up to. Each tile shows what your game actually sends and
+  falls back to something useful when it doesn't, so one board serves games
+  that report very different things. Flags and the pit limiter take over the
+  header, the pit-lane screen keeps the boards' look, and a change to brake
+  bias, the diff, fuel mix or ERS mode comes up big for a moment, as on a real
+  F1 dash. On hybrid F1 cars the battery runs across the bottom of the screen
+  in 5 % cells, and turns blue when the 2026 overtake boost is earned. The
+  time-trial board swaps the tyres for the corner ahead and your best lap at
+  that track from earlier sessions.
+- **Themes, chosen per car.** The DASHBOARDS screen now asks one question per
+  car — Tiles or Cockpit (the original layouts), with previews — and the
+  session picks the right layout within it, including which race screen to
+  use. A short "what's new" card explains the change after updating.
+- **A display on the steering wheel.** An optional 1.28" round display carries
+  gear, speed, revs, pedals, charge or fuel, flags, the pit limit and the
+  safety-car delta, with tyre and lap pages a tap away. You can start a session
+  from it, and while it's connected the 7" screen hands those readings over and
+  uses the room for the spotter, the corner ahead, car settings and damage.
+- **F1: the moments that decide a session.** A pit-entry readout that starts on
+  the slip road, before the speeding line. A safety-car screen built around the
+  SC delta. A garage view between qualifying runs showing where everyone is and
+  where you stand against the cut. Car damage, tyre wear and age, and the MFD's
+  fuel margin.
+- **Forza Motorsport, properly.** Track recording, sector times from lines you
+  place on the map, a live delta, racing-line data, the session type chosen
+  before you drive (the game doesn't say), cars filed by the kind of car they
+  are, and lap numbers that match the game's own.
+- **F1 2017 (beta)** — the last F1 game on the legacy UDP format, with its own
+  track maps and records. A map recorded in one F1 game can be checked against
+  and adopted by another with a single lap.
+- **Project CARS 2** recognises GT3, GT4 and GTE cars from your car's class and
+  reads flags, the pit limiter, brake/water/oil temperatures and a real live
+  delta.
+- **In the cockpit:** double-tap to invalidate a lap when the game's verdict
+  isn't yours; hold the screen for END SESSION or END + NEXT SESSION; end a
+  session from the pause screen or the race result; temperature gets its own
+  °C/°F setting.
+- **Web companion** syncs only what changed since last time, and groups track
+  maps by circuit.
+
 ## [0.113.1] — Keep the session, drop it from the maths (2026-08-24)
 
 - **A session can now be kept without letting it count.** Testing a new wheel,

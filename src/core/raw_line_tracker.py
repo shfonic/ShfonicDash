@@ -21,14 +21,24 @@ Design mirrors ``LineTracker`` exactly: fed the same ``TelemetryData`` frames an
 for the same reason the line tracker skips them. Pure logic + stdlib only, so it
 is unit-testable and runs on the Mac against the mock circuit.
 
+A source with no lap distance (Forza) is measured by its own odometer instead
+— arc length from position since the lap began, the same thing the track
+recorder does — with steps over ``_ODO_MAX_STEP_M`` (a teleport) ignored. The
+lap also starts afresh on ``LineCrossed``, so a hotlap's run-up is not drawn as
+part of the first lap.
+
 Coordinates are stored as integer **decimetres** (metres × 10) — the unit written
 to the ``W`` row — matching the ``P`` row's decimetre convention.
 """
 
 import bisect
+import math
 
-from core.lap_tracker import LapCompleted, Restart, Rewind
+from core.lap_tracker import LapCompleted, LineCrossed, Restart, Rewind
 from core.telemetry_model import TelemetryData
+
+# A larger step between frames is a teleport, not driving (as the recorder's).
+_ODO_MAX_STEP_M = 60.0
 
 
 def _resample_path(samples: list, n: int, length: float) -> list:
@@ -83,6 +93,9 @@ class RawWorldLineTracker:
         self._n = n_stations
         self._buf: list = []          # (station_m, x, z) for the in-progress lap
         self._completed: dict = {}    # lap_num -> [(x_dm, z_dm), …]
+        self._src_has_dist = False    # see module notes: odometer until it does
+        self._odo = 0.0
+        self._odo_prev = None
 
     @property
     def active(self) -> bool:
@@ -98,16 +111,39 @@ class RawWorldLineTracker:
             return
         for ev in events:
             if isinstance(ev, LapCompleted):
-                path = _resample_path(self._buf, self._n, self._length)
+                # An odometer lap scales to its own length: driving a wider
+                # line than the map's makes it a few metres longer, and folding
+                # it onto the map length would wrap its end onto its start.
+                length = self._length if self._src_has_dist else 0.0
+                path = _resample_path(self._buf, self._n, length)
                 if path is not None:
                     self._completed[ev.num] = path
-                self._buf = []
-            elif isinstance(ev, (Rewind, Restart)):
-                self._buf = []
+                self._new_lap()
+            elif isinstance(ev, (Rewind, Restart, LineCrossed)):
+                self._new_lap()
+        if data.lap_distance != 0.0:
+            self._src_has_dist = True
         # Skip pit-lane frames (see line_tracker) — the pit lane is not the
         # driven racing line and would drag the resampled path off the circuit.
-        if data.pos_valid and data.lap_distance >= 0.0 and not data.in_pits:
+        if not data.pos_valid or data.in_pits:
+            self._odo_prev = None
+            return
+        if not self._src_has_dist:
+            here = (data.pos_x, data.pos_z)
+            if self._odo_prev is not None:
+                step = math.hypot(here[0] - self._odo_prev[0],
+                                  here[1] - self._odo_prev[1])
+                if step <= _ODO_MAX_STEP_M:
+                    self._odo += step
+            self._odo_prev = here
+            self._buf.append((self._odo, data.pos_x, data.pos_z))
+        elif data.lap_distance >= 0.0:
             self._buf.append((data.lap_distance, data.pos_x, data.pos_z))
+
+    def _new_lap(self) -> None:
+        self._buf = []
+        self._odo = 0.0
+        self._odo_prev = None
 
     def take(self, lap_num: int):
         """The finalised driven path (``(x_dm, z_dm)`` decimetre pairs) for
@@ -115,5 +151,5 @@ class RawWorldLineTracker:
         return self._completed.pop(lap_num, None)
 
     def reset(self) -> None:
-        self._buf = []
+        self._new_lap()
         self._completed = {}

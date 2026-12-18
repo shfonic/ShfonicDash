@@ -47,7 +47,9 @@ class LapInfoWidget(Widget):
 
     def update(self, telemetry) -> None:
         self.lap_time    = float(getattr(telemetry, 'lap_time',    0.0))
-        self.lap_invalid = bool(getattr(telemetry,  'lap_invalid', False))
+        # Red for the game's verdict or the driver's (the double-tap lap menu).
+        self.lap_invalid = (bool(getattr(telemetry, 'lap_invalid', False))
+                            or bool(getattr(self._session, 'running_lap_invalid', False)))
         self.delta       = float(getattr(telemetry, 'delta',       0.0))
         # SessionHistory owns the session best (valid laps only); the telemetry
         # field is the fallback for sources without session tracking.

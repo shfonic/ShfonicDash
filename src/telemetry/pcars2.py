@@ -19,6 +19,7 @@ import time
 from enum import IntEnum
 
 from telemetry.base import TelemetrySource
+from telemetry.lap_delta import LapDeltaTracker
 from telemetry.threaded_source import TelemetryThread
 from core.telemetry_model import TelemetryData
 
@@ -82,11 +83,50 @@ _VEHICLE_INFO_FMT = '<H I 64s h'
 _VEHICLE_INFO_SIZE = struct.calcsize(_VEHICLE_INFO_FMT)   # 72
 _VEHICLES_PER_PACKET = 16
 
+# Type-8 partial 2: sParticipantClassNamesData (1452 B) — 60 × sClassInfo
+# sClassIndex(u32) + sName[20] = 24 bytes each. The vehicle's sClass indexes it.
+_CLASS_INFO_FMT = '<I 20s'
+_CLASS_INFO_SIZE = struct.calcsize(_CLASS_INFO_FMT)       # 24
+_CLASS_NAMES_LEN = 12 + 60 * _CLASS_INFO_SIZE             # 1452
+_VEHICLE_NAMES_LEN = 12 + _VEHICLES_PER_PACKET * _VEHICLE_INFO_SIZE   # 1164
+
 # Map PC2 vehicle name strings (lower-cased) → our car_class identifiers.
 _CLASS_MAP: dict[str, str] = {
     "formula rookie": "lcd",
     "kart": "lcd",
 }
+
+# Map PC2 *class* names (lower-cased, substring) → car_class. Matched on the
+# game's class name, never the car's: a "911 GT3 RS" is a road car and a
+# "911 GT3 R" a race car, so the model name cannot be trusted to say which.
+_RACE_CLASS_MAP: tuple = (
+    ("gt3", "gt3"),
+    ("gt4", "gt4"),
+    ("gte", "gte"),
+    ("gtlm", "gte"),
+)
+
+# sCarFlags bits (physics packet).
+_CAR_SPEED_LIMITER = 0x08
+
+# sHighestFlag colour (FlagColour enum). The low nibble carries it; the reason
+# sits above. The packing is not documented for UDP and is unverified against
+# a capture, so a new raw value is logged (see _note_raw) to settle it.
+_FLAG_COLOURS = {
+    1: "green",
+    2: "blue",
+    3: "white",       # slow car ahead
+    4: "white",       # final lap
+    5: "red",
+    6: "yellow",
+    7: "yellow",      # double yellow
+    10: "black",
+    11: "chequered",
+}
+
+# sPitModeSchedule pit mode (PitMode enum), low nibble — same caveat.
+# 1 driving into the pits, 2 in pit, 3 driving out, 4 in garage, 5 out of garage.
+_PIT_MODE_GARAGE = (4, 5)
 
 # Session state bits (bits 3-5 of the game state byte)
 _SESSION_MAP = {
@@ -141,6 +181,10 @@ class _F(IntEnum):
     sSteering = 25
     sGearNumGears = 26
     # … (many more; see enum below for tyre fields)
+    sBrakeTempCelsius1 = 87     # s16 × 4, FL FR RL RR
+    sBrakeTempCelsius2 = 88
+    sBrakeTempCelsius3 = 89
+    sBrakeTempCelsius4 = 90
     sTyreTemp1 = 67
     sTyreTemp2 = 68
     sTyreTemp3 = 69
@@ -205,6 +249,17 @@ class PCARS2Telemetry(TelemetrySource):
         self._session_type: str = "race"  # updated once eGameState arrives
         self._last_packet_at: float = 0.0  # monotonic time of the last packet
 
+        # Live delta: the shared tracker, fed the lap distance the timing
+        # packet carries (sCurrentLapDistance). Replaces lap_time − best,
+        # which was the whole lap's time against a whole lap and read
+        # minutes "ahead" at the start of every lap.
+        self._delta = LapDeltaTracker()
+        self._live_delta: float = 0.0
+        self._lap_was_invalid = False
+        self._prev_in_pits = False
+        self._player_car = -1            # vehicle index of the player's car
+        self._raw_seen: dict = {}        # raw flag/pit bytes already logged
+
     # ── TelemetrySource interface ────────────────────────────────────────
 
     def connect(self):
@@ -248,6 +303,9 @@ class PCARS2Telemetry(TelemetrySource):
     # ── Packet dispatcher ────────────────────────────────────────────────
 
     def _on_packet(self, packet: bytes):
+        # Stamped before any filtering: a packet type we ignore still proves
+        # the game is sending, which is all last_packet_time answers.
+        self._last_packet = time.monotonic()
         if len(packet) < 12:
             return
         pkt_type = struct.unpack_from('<B', packet, 10)[0]
@@ -263,9 +321,11 @@ class PCARS2Telemetry(TelemetrySource):
                 self._gamestate_raw = packet
             elif pkt_type == _PKT.eParticipantVehicleNames:
                 partial_idx = struct.unpack_from('<B', packet, 8)[0]
-                self._type8_partials[partial_idx] = packet
-                if len(packet) == 1164:  # new vehicle-names data → re-detect class
-                    self._class_detected = False
+                # Keyed by length too: the vehicle-name and class-name partials
+                # are separate packets and must not overwrite one another.
+                self._type8_partials[(len(packet), partial_idx)] = packet
+                if len(packet) in (_VEHICLE_NAMES_LEN, _CLASS_NAMES_LEN):
+                    self._class_detected = False   # new names → re-detect class
 
     # ── Data assembly ────────────────────────────────────────────────────
 
@@ -287,6 +347,9 @@ class PCARS2Telemetry(TelemetrySource):
         tyre_temp = (0.0,) * 4
         tyre_wear = (0.0,) * 4
         tyre_pressure = (0.0,) * 4
+        brake_temp = (0.0,) * 4
+        oil_temp = water_temp = 0.0
+        pit_limiter = False
         viewed_participant = 0
 
         if phys:
@@ -319,42 +382,15 @@ class PCARS2Telemetry(TelemetrySource):
                     float(f[_F.sAirPressure1 + i]) / 10.0 for i in range(4)
                 )
                 viewed_participant = max(0, int(f[_F.sViewedParticipantIndex]))
+                pit_limiter = bool(int(f[_F.sCarFlags]) & _CAR_SPEED_LIMITER)
+                # Signed °C; 0 is what a game that does not fill them sends,
+                # which the model reads as "not reported" either way.
+                oil_temp = max(0.0, float(f[_F.sOilTempCelsius]))
+                water_temp = max(0.0, float(f[_F.sWaterTempCelsius]))
+                brake_temp = tuple(
+                    max(0.0, float(f[_F.sBrakeTempCelsius1 + i])) for i in range(4))
             except (struct.error, IndexError):
                 pass
-
-        # ── Car class detection ───────────────────────────────────────────
-        # type-8 is sent as multiple partials; 1164-byte partials contain
-        # sParticipantVehicleNamesData (16 × sVehicleInfo).  Each sVehicleInfo
-        # has a sVName[64] that names the car model, e.g. "Formula Rookie Renault".
-        # We match this name directly against _CLASS_MAP (substring, lower-cased)
-        # using the first non-empty entry — in a single-class session all cars
-        # share the same class, so entry 0 represents the player's class too.
-        if not self._class_detected:
-            veh_pkt = next((p for p in type8_partials.values() if len(p) == 1164), None)
-            if veh_pkt:
-                try:
-                    for i in range(_VEHICLES_PER_PACKET):
-                        offset = 12 + i * _VEHICLE_INFO_SIZE
-                        if offset + _VEHICLE_INFO_SIZE > len(veh_pkt):
-                            break
-                        _, _, v_name_b, _ = struct.unpack_from(
-                            _VEHICLE_INFO_FMT, veh_pkt, offset)
-                        v_name = v_name_b.rstrip(b'\x00').decode(
-                            'utf-8', errors='ignore').strip()
-                        if not v_name:
-                            continue
-                        key = v_name.lower()
-                        detected = next(
-                            (v for k, v in _CLASS_MAP.items() if k in key),
-                            "pcars2",
-                        )
-                        if detected != self._car_class:
-                            log.info(f"vehicle='{v_name}' → {detected}")
-                        self._car_class = detected
-                        self._class_detected = True
-                        break
-                except Exception:
-                    pass
 
         # ── Timing data ───────────────────────────────────────────────────
         gap_ahead = 0.0
@@ -367,6 +403,9 @@ class PCARS2Telemetry(TelemetrySource):
         total_cars = 0
         sector = 0
         lap_invalid = False
+        flag = ""
+        in_pits = False
+        driver_status = 4
 
         if timing and len(timing) >= _TIMINGS_HEADER_SIZE:
             try:
@@ -400,17 +439,37 @@ class PCARS2Telemetry(TelemetrySource):
                     # p[8] = sSector: lower 2 bits = sector (0/1/2), upper bits = position precision
                     sector      = int(p[8]) & 0x03
                     # p[9] = sHighestFlag, p[10] = sPitModeSchedule
+                    flag_raw, pit_raw = int(p[9]), int(p[10])
+                    self._note_raw("sHighestFlag", flag_raw)
+                    self._note_raw("sPitModeSchedule", pit_raw)
+                    flag = _FLAG_COLOURS.get(flag_raw & 0x0F, "")
+                    pit_mode = pit_raw & 0x0F
+                    in_pits = 1 <= pit_mode <= 5
+                    if pit_mode in _PIT_MODE_GARAGE:
+                        driver_status = 0          # garage: not the pit lane
                     # p[11] = sCarIndex (top bit = human player)
+                    self._player_car = int(p[11]) & 0x7FFF
                     # p[12] = sRaceState: lower 3 bits = race state, bit 3 = lap invalid
                     lap_invalid = bool(int(p[12]) & 0x08)
                     lap_number  = int(p[13])              # sCurrentLap (1-based)
                     lap_time    = max(0.0, float(p[14]))  # sCurrentTime (running lap timer)
                     # sLastLapTime is not in eTimings; track via lap-number transitions.
+                    lap_dist = float(p[6])        # sCurrentLapDistance, metres
                     if lap_number != self._lap_prev and self._lap_prev > 0:
                         self._last_lap_time = self._prev_lap_time
+                        new_best = False
                         if self._last_lap_time > 0:
                             if self._best_lap_local <= 0 or self._last_lap_time < self._best_lap_local:
                                 self._best_lap_local = self._last_lap_time
+                                new_best = True
+                        finished = self._delta.finish_lap()
+                        # Only a clean lap driven from the line becomes the
+                        # reference (the tracker checks the latter); an
+                        # invalid one would set a target nobody may race to.
+                        if (lap_number > self._lap_prev and new_best
+                                and not self._lap_was_invalid):
+                            self._delta.set_reference(finished)
+                        self._lap_was_invalid = False
                         # Compute S3 flag before resetting sector times
                         if self._s2_time > 0:
                             s3_dur = self._last_lap_time - self._s2_time
@@ -422,6 +481,8 @@ class PCARS2Telemetry(TelemetrySource):
                         # _s1_flag/_s2_flag persist until next sector transition
                     self._lap_prev    = lap_number
                     self._prev_lap_time = lap_time
+                    self._lap_was_invalid |= lap_invalid
+                    self._update_delta(lap_dist, lap_time, in_pits)
                     last_lap = self._last_lap_time
 
                     if sector == 1 and self._sector_prev == 0 and lap_time > 0:
@@ -452,6 +513,10 @@ class PCARS2Telemetry(TelemetrySource):
                 best_s2  = float(r[4])             # sPersonalFastestSector2Time
                 best_s3  = float(r[5])             # sPersonalFastestSector3Time
                 total_laps = int(r[14])            # sLapsTimeInEvent
+                # Top bit set = a timed event, the rest its length in 5-minute
+                # steps — not a lap count.
+                if total_laps & 0x8000:
+                    total_laps = 0
                 # Cache best sector times for use in sector-flag computation
                 if best_s1 > 0: self._best_s1 = best_s1
                 if best_s2 > 0: self._best_s2 = best_s2
@@ -489,9 +554,10 @@ class PCARS2Telemetry(TelemetrySource):
             except (struct.error, IndexError):
                 pass
 
-        # Delta vs personal best lap; fall back to locally-tracked best if game hasn't sent one yet
         eff_best = best_lap if best_lap > 0 else self._best_lap_local
-        delta = round(lap_time - eff_best, 3) if eff_best > 0 and lap_time > 0 else 0.0
+        delta = round(self._live_delta, 3) if self._delta.has_reference else 0.0
+
+        self._detect_class(type8_partials)
 
         return TelemetryData(
             game="pcars2",
@@ -534,5 +600,98 @@ class PCARS2Telemetry(TelemetrySource):
             weather=weather,
             air_temp=air_temp,
             track_temp=track_temp,
+            flag=flag,
+            pit_limiter=pit_limiter,
+            in_pits=in_pits,
+            driver_status=driver_status,
+            brake_temp=tuple(round(b, 0) for b in brake_temp),
+            oil_temp=oil_temp,
+            water_temp=water_temp,
         )
+
+    # ── Live delta ───────────────────────────────────────────────────────
+
+    def _update_delta(self, lap_dist: float, lap_time: float, in_pits: bool) -> None:
+        if in_pits != self._prev_in_pits:
+            # Into or out of the pit lane: that lap is not a reference.
+            self._delta.discard_profile()
+            self._live_delta = 0.0
+        self._prev_in_pits = in_pits
+        if self._delta.trim_flashback(lap_dist):
+            self._live_delta = 0.0
+        if lap_dist > 0 and lap_time > 0 and not in_pits:
+            self._delta.record_point(lap_dist, lap_time)
+            live = self._delta.live_delta(lap_dist, lap_time)
+            if live is not None:
+                self._live_delta = live
+
+    # ── Car class ────────────────────────────────────────────────────────
+
+    def _detect_class(self, type8_partials: dict) -> None:
+        """The player's car class, from the type-8 name partials.
+
+        The player's car (sCarIndex, from the timing packet) names a vehicle,
+        whose sClass names a class in the class-names partial. Until the
+        player is known, the first vehicle listed stands in — right in a
+        single-class session, which is what the old detection assumed — and
+        detection keeps trying, so a multi-class grid settles on the player.
+        """
+        if self._class_detected:
+            return
+        vehicles: dict = {}
+        classes: dict = {}
+        first = None
+        for pkt in type8_partials.values():
+            try:
+                if len(pkt) == _VEHICLE_NAMES_LEN:
+                    for i in range(_VEHICLES_PER_PACKET):
+                        idx, cls, name_b, _ = struct.unpack_from(
+                            _VEHICLE_INFO_FMT, pkt, 12 + i * _VEHICLE_INFO_SIZE)
+                        name = name_b.split(b'\x00')[0].decode('utf-8', 'ignore').strip()
+                        if not name:
+                            continue
+                        vehicles[idx] = (cls, name)
+                        if first is None:
+                            first = (cls, name)
+                elif len(pkt) == _CLASS_NAMES_LEN:
+                    for i in range(60):
+                        idx, name_b = struct.unpack_from(
+                            _CLASS_INFO_FMT, pkt, 12 + i * _CLASS_INFO_SIZE)
+                        name = name_b.split(b'\x00')[0].decode('utf-8', 'ignore').strip()
+                        if name:
+                            classes[idx] = name
+            except struct.error:
+                continue
+        mine = vehicles.get(self._player_car)
+        entry = mine or first
+        if entry is None:
+            return
+        cls_idx, v_name = entry
+        c_name = classes.get(cls_idx, "")
+        detected = _class_for(v_name, c_name)
+        if detected != self._car_class:
+            log.info(f"vehicle='{v_name}' class='{c_name}' → {detected}")
+        self._car_class = detected
+        # Settled once it is the player's own car and its class name is in.
+        self._class_detected = mine is not None and (bool(c_name) or not classes)
+
+    def _note_raw(self, field: str, value: int) -> None:
+        """Log each new raw value of a field whose packing is unverified, so
+        one ordinary session leaves the mapping in dashboard.log."""
+        seen = self._raw_seen.setdefault(field, set())
+        if value not in seen and len(seen) < 32:
+            seen.add(value)
+            log.info(f"{field} raw={value} (0x{value:02x})")
+
+
+def _class_for(vehicle_name: str, class_name: str) -> str:
+    key = vehicle_name.lower()
+    for k, v in _CLASS_MAP.items():
+        if k in key:
+            return v
+    cls = class_name.lower()
+    for k, v in _RACE_CLASS_MAP:
+        if k in cls:
+            return v
+    return "pcars2"
 

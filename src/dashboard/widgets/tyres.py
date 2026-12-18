@@ -13,6 +13,7 @@ _COMPOUND_COLORS = {
     "medium":      (255, 179,   0),
     "hard":        (243, 245, 248),
     "super soft":  (160,  90, 255),
+    "ultra soft":  (160,  90, 255),
     "hyper soft":  (160,  90, 255),
     "inter":       ( 47, 224, 122),
     "wet":         ( 46, 155, 255),

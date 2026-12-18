@@ -1,6 +1,7 @@
 import pytest
 
-from core.lap_tracker import LapCompleted, LapInvalidated, LapTracker, Restart, Rewind
+from core.lap_tracker import (LapCompleted, LapInvalidated, LapTracker, LineCrossed,
+                              Restart, Rewind)
 from core.telemetry_model import TelemetryData
 
 
@@ -415,3 +416,68 @@ class TestLapClockJitter:
         events = _tick(t, lap_number=2, lap_time=0.2, last_lap=90.0)
         assert events[0].s1 == pytest.approx(28.0)
         assert events[0].rewinds == 0
+
+
+# ── Sources with position but no lap distance (Forza Motorsport) ────────────
+
+def _fm(tracker, lap_time, x, lap_number=0, last_lap=0.0):
+    """A Forza-like frame: no lap distance, a world position along X."""
+    return tracker.update(TelemetryData(
+        lap_number=lap_number, lap_time=lap_time, last_lap=last_lap,
+        pos_valid=True, pos_x=x, pos_z=0.0))
+
+
+def test_forza_lap_clock_reset_at_the_line_is_not_a_rewind():
+    """session_20261213_2126: the run-up clock fell back to ~0 at the line
+    on lap 0 with the car driving on — logged as a rewind, and wasn't one."""
+    t = LapTracker()
+    x = 0.0
+    for i in range(1, 60):          # 1.85 s of run-up at ~45 m/s
+        x += 1.4
+        assert _fm(t, i * 0.033, x) == []
+    x += 1.4
+    # Crossed the line: clock restarts. Not a rewind — reported as the line.
+    assert [type(e) for e in _fm(t, 0.016, x)] == [LineCrossed]
+
+
+def test_forza_flashback_still_counts():
+    t = LapTracker()
+    _fm(t, 30.0, 1500.0)
+    events = _fm(t, 25.0, 1260.0)   # 5 s back, 240 m back down the road
+    assert len(events) == 1 and isinstance(events[0], Rewind)
+
+
+def test_forza_restart_then_line_crossing_is_one_restart():
+    """Lap 5 of the same file: a restart, then the clock's reset at the line
+    9 s later — one restart, no rewind."""
+    t = LapTracker()
+    _fm(t, 7.574, 900.0, lap_number=5)
+    events = _fm(t, 0.0, -200.0, lap_number=5)   # restart: placed on the run-up
+    assert [type(e) for e in events] == [Restart]
+    x = -200.0
+    for i in range(1, 280):
+        x += 0.7
+        assert _fm(t, i * 0.033, x, lap_number=5) == []
+    assert [type(e) for e in _fm(t, 0.02, x + 0.7, lap_number=5)] == [LineCrossed]
+
+
+def test_a_gap_in_position_is_not_read_as_no_movement():
+    """After a frame with no position the last one is forgotten, so the
+    teleport test cannot compare across the gap and the time test decides."""
+    t = LapTracker()
+    _fm(t, 30.0, 1500.0)
+    t.update(TelemetryData(lap_number=0, lap_time=30.03))   # no position
+    events = _fm(t, 25.0, 1500.5)
+    assert len(events) == 1 and isinstance(events[0], Rewind)
+
+
+def test_f1_flashback_with_a_late_position_still_counts():
+    """F1's position comes from another packet and can lag a frame; with a
+    lap distance reported, the position test is never consulted."""
+    t = LapTracker()
+    t.update(TelemetryData(lap_number=2, lap_time=40.0, lap_distance=2000.0,
+                           pos_valid=True, pos_x=10.0, pos_z=0.0))
+    events = t.update(TelemetryData(lap_number=2, lap_time=35.0,
+                                    lap_distance=1700.0, pos_valid=True,
+                                    pos_x=11.0, pos_z=0.0))
+    assert len(events) == 1 and isinstance(events[0], Rewind)

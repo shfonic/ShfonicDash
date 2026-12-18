@@ -18,6 +18,73 @@ import os
 log = logging.getLogger("summary")
 
 
+def _num(row, key, cast):
+    """Typed read from a raw CSV row dict (standings/grid values are strings)."""
+    try:
+        return cast(str(row.get(key, "")).strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def race_result(session: dict) -> dict | None:
+    """The player's race classification, or None when there isn't one.
+
+    A race is read on its result — where you finished, where you started and
+    how long it took — not on a theoretical best it never had a free lap to
+    set. Derived here rather than in a renderer so the Pi's result card, the
+    history detail and the web companion quote the same figures.
+
+    Falls back to the last lap's position column when the standings are
+    missing or don't name the driver (ACC imports, files cut short); returns
+    None only when there is no position anywhere, and for non-races.
+    """
+    if (session.get("session_type") or "").strip().lower() != "race":
+        return None
+    me = (session.get("driver_name") or "").strip().lower()
+    standings = session.get("standings") or []
+
+    last_lap_pos = None
+    for lap in reversed(session.get("laps") or []):
+        if lap.get("position") is not None:
+            last_lap_pos = lap["position"]
+            break
+
+    position = race_time = None
+    mine = ([row for row in standings
+             if (row.get("name") or "").strip().lower() == me] if me else [])
+    # A name is only an identity when it is unique: online lobbies with
+    # hidden names give a whole field the same placeholder, and taking the
+    # first match quoted the leader's result as the driver's. Several matches
+    # are settled by the driver's own last-lap position, or not at all.
+    if len(mine) > 1:
+        mine = [row for row in mine
+                if last_lap_pos is not None
+                and _num(row, "position", int) == last_lap_pos][:1]
+    if mine:
+        position  = _num(mine[0], "position", int)
+        race_time = _num(mine[0], "race_time", float)
+    if position is None:
+        position = last_lap_pos
+    if position is None:
+        return None
+
+    start = None
+    grid_mine = ([row for row in session.get("grid") or []
+                  if (row.get("name") or "").strip().lower() == me]
+                 if me else [])
+    if len(grid_mine) == 1:     # an ambiguous name has no grid slot to quote
+        start = _num(grid_mine[0], "position", int)
+    return {
+        "position":       position,
+        "start_position": start,
+        # Places gained (+) or lost (-) against the grid slot. None without
+        # a grid: no G rows means no starting place to compare against.
+        "places":         (start - position) if start else None,
+        "field":          len(standings),
+        "race_time":      race_time,
+    }
+
+
 def build_summary(csv_path: str) -> dict | None:
     """Parse a closed session CSV into everything the summary screen shows.
 
@@ -193,6 +260,9 @@ def build_summary(csv_path: str) -> dict | None:
         "overall_best":  ob_time,
         "overall_holds": overall_holds,
         "grade":      grade,
+        # Race classification (None for every other session type) — the
+        # figures the RACE RESULT card leads with.
+        "result":     race_result(session),
         "focus_verdict": focus_verdict,
         "objectives": objective_outcomes,
         "notes":      notes,

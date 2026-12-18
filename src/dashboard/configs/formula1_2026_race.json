@@ -1,5 +1,6 @@
 {
-    "name": "F1 2026 Race",
+    "name": "Cockpit · Race",
+    "description": "Delta and rev arc, tyres, battery, S mode and boost, gaps",
     "skin": "hero",
     "groups": [
         {

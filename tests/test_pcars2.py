@@ -73,8 +73,9 @@ def build_timing_packet(time_remaining=0.0, gap_ahead=0.0, gap_behind=0.0,
                            p.get("lap_distance", 0),
                            p.get("race_pos_byte", 0),         # bit7 active, bits0-6 position
                            p.get("sector_byte", 0),
-                           0, 0,                              # highestFlag, pitModeSchedule
-                           0,                                 # carIndex
+                           p.get("flag_byte", 0),             # sHighestFlag
+                           p.get("pit_byte", 0),              # sPitModeSchedule
+                           p.get("car_index", 0),             # sCarIndex
                            p.get("race_state_byte", 0),       # bit3 = lap invalid
                            p.get("current_lap", 0),
                            p.get("current_time", 0.0),
@@ -424,3 +425,126 @@ def test_stream_silence_reads_as_paused(monkeypatch):
 def test_no_packets_yet_is_not_paused():
     source = PCARS2Telemetry()
     assert source.read().game_paused is False        # waiting, not paused
+
+
+# ── v0.158.0: GT classes, flags, pit, temperatures, live delta ──────────────
+
+def build_vehicle_names(vehicles) -> bytes:
+    """Type-8 vehicle-names partial: [(index, class_index, name)] (≤ 16)."""
+    pkt = bytearray(_header(int(_PKT.eParticipantVehicleNames)))
+    for i in range(pcars2._VEHICLES_PER_PACKET):
+        idx, cls, name = vehicles[i] if i < len(vehicles) else (0, 0, "")
+        pkt += struct.pack(pcars2._VEHICLE_INFO_FMT, idx, cls,
+                           name.encode()[:64], 0)
+    assert len(pkt) == pcars2._VEHICLE_NAMES_LEN
+    return bytes(pkt)
+
+
+def build_class_names(classes) -> bytes:
+    pkt = bytearray(_header(int(_PKT.eParticipantVehicleNames)))
+    for i in range(60):
+        idx, name = classes[i] if i < len(classes) else (0, "")
+        pkt += struct.pack(pcars2._CLASS_INFO_FMT, idx, name.encode()[:20])
+    assert len(pkt) == pcars2._CLASS_NAMES_LEN
+    return bytes(pkt)
+
+
+def _type8(vehicles, classes):
+    return {(1, 1): build_vehicle_names(vehicles), (2, 2): build_class_names(classes)}
+
+
+def _player_timing(**p):
+    p.setdefault("race_pos_byte", 0x80 | 2)
+    return build_timing_packet(num_participants=4, participant=p)
+
+
+def test_gt3_class_comes_from_the_players_class_name():
+    source = PCARS2Telemetry()
+    type8 = _type8([(7, 3, "Porsche 911 GT3 R")], [(3, "GT3")])
+    data = _build(source, build_phys_packet(), _player_timing(car_index=7), type8=type8)
+    assert data.car_class == "gt3"
+
+
+def test_multiclass_grid_picks_the_players_car_not_the_first():
+    source = PCARS2Telemetry()
+    type8 = _type8([(1, 4, "Ford GT LM GTE"), (9, 5, "BMW M4 GT4")],
+                   [(4, "GTE"), (5, "GT4")])
+    data = _build(source, build_phys_packet(), _player_timing(car_index=0x8000 | 9),
+                  type8=type8)
+    assert data.car_class == "gt4"
+
+
+def test_road_car_named_gt3_is_not_a_gt3():
+    source = PCARS2Telemetry()
+    type8 = _type8([(2, 6, "Porsche 911 GT3 RS")], [(6, "Road C1")])
+    data = _build(source, build_phys_packet(), _player_timing(car_index=2), type8=type8)
+    assert data.car_class == "pcars2"
+
+
+def test_formula_rookie_still_maps_to_lcd():
+    source = PCARS2Telemetry()
+    type8 = _type8([(1, 1, "Formula Rookie")], [(1, "Formula Rookie")])
+    data = _build(source, build_phys_packet(), _player_timing(car_index=1), type8=type8)
+    assert data.car_class == "lcd"
+
+
+@pytest.mark.parametrize("raw, flag", [(0, ""), (1, "green"), (2, "blue"),
+                                       (5, "red"), (6, "yellow"), (7, "yellow"),
+                                       (10, "black"), (11, "chequered"),
+                                       (0x16, "yellow")])   # a reason above the colour
+def test_highest_flag_maps_to_the_model(raw, flag):
+    data = _build(PCARS2Telemetry(), build_phys_packet(), _player_timing(flag_byte=raw))
+    assert data.flag == flag
+
+
+def test_speed_limiter_bit_raises_pit_limiter():
+    data = _build(PCARS2Telemetry(), build_phys_packet(sCarFlags=0x08 | 0x02))
+    assert data.pit_limiter is True
+    assert _build(PCARS2Telemetry(), build_phys_packet(sCarFlags=0x02)).pit_limiter is False
+
+
+@pytest.mark.parametrize("mode, in_pits, status", [(0, False, 4), (1, True, 4),
+                                                   (2, True, 4), (4, True, 0)])
+def test_pit_mode(mode, in_pits, status):
+    data = _build(PCARS2Telemetry(), build_phys_packet(), _player_timing(pit_byte=mode))
+    assert (data.in_pits, data.driver_status) == (in_pits, status)
+
+
+def test_engine_and_brake_temperatures():
+    phys = build_phys_packet(sOilTempCelsius=104, sWaterTempCelsius=92,
+                             sBrakeTempCelsius1=412, sBrakeTempCelsius2=428,
+                             sBrakeTempCelsius3=366, sBrakeTempCelsius4=455)
+    data = _build(PCARS2Telemetry(), phys)
+    assert (data.oil_temp, data.water_temp) == (104.0, 92.0)
+    assert data.brake_temp == (412.0, 428.0, 366.0, 455.0)
+
+
+def test_timed_event_is_not_a_lap_count():
+    racedata = build_racedata_packet(total_laps=0x8000 | 6)
+    assert _build(PCARS2Telemetry(), build_phys_packet(), racedata=racedata).total_laps == 0
+
+
+def test_live_delta_runs_against_the_best_lap_by_distance():
+    source = PCARS2Telemetry()
+    phys = build_phys_packet()
+
+    def frame(lap, t, dist):
+        return _build(source, phys, _player_timing(current_lap=lap, current_time=t,
+                                                   lap_distance=dist))
+
+    # Lap 1: 1000 m at 10 m/s → 100 s. Lap 2 starts.
+    for k in range(0, 101):
+        frame(1, k * 1.0, int(k * 10))
+    frame(2, 0.1, 1)
+    # Lap 2, 2 s up at 500 m.
+    data = frame(2, 48.0, 500)
+    assert data.delta == pytest.approx(-2.0, abs=0.2)
+
+
+def test_no_delta_before_a_reference_lap():
+    source = PCARS2Telemetry()
+    data = _build(source, build_phys_packet(),
+                  _player_timing(current_lap=1, current_time=30.0, lap_distance=300),
+                  racedata=build_racedata_packet(best_lap=90.0))
+    # The old lap_time − best read −60 here; with no reference it is 0.
+    assert data.delta == 0.0

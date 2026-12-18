@@ -41,6 +41,7 @@ _TAP_SLOP = 12          # finger movement below this is a tap, not a drag
 # Short chip labels for the game filter row (fallback: game id upper-cased)
 _GAME_ABBR = {
     "f1_25":  "F1 25",
+    "f1_17":  "F1 2017",
     "pcars2": "PC2",
     "fh6":    "FORZA H",
     "fm":     "FORZA M",
@@ -519,16 +520,9 @@ class HistoryBrowser:
             y += xt.get_height() + 8
         panel_h, grade_w, gap = 108, 258, 12
         view._draw_grade_panel(surf, pygame.Rect(px, y, grade_w, panel_h))
-        stats = [
-            ("FASTEST",     fmt(summary["fastest"]) if summary["fastest"] else "—",
-             DS.MAGENTA if summary["fastest"] else DS.TEXT),
-            ("THEORETICAL", fmt(summary["theo"]) if summary["theo"] else "—",
-             DS.GREEN if summary["theo"] else DS.TEXT),
-            ("AVG CLEAN",   fmt(summary["avg_clean"]) if summary["avg_clean"] else "—",
-             DS.TEXT),
-            ("CONSISTENCY", f"±{summary['std_dev']:.3f}s" if summary["std_dev"] else "—",
-             DS.TEXT),
-        ]
+        # One definition of a session's headline figures (races lead with
+        # their result) — see SessionSummaryView._stat_tiles.
+        stats = view._stat_tiles()
         tile_w = (pw - grade_w - gap * len(stats)) // len(stats)
         tx = px + grade_w + gap
         for label, value, color in stats:

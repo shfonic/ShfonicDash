@@ -1,5 +1,6 @@
 {
-    "name": "Forza Motorsport Race",
+    "name": "Cockpit · Race",
+    "description": "Delta and rev arc, tyres, sectors, fuel, gaps and pedals",
     "skin": "hero",
     "groups": [
         {
@@ -122,10 +123,17 @@
             "full_labels": true
         },
         {
-            "type": "ProximityWidget",
+            "type": "SectorTimesWidget",
             "x": 76,
             "y": 414,
-            "width": 648,
+            "width": 320,
+            "height": 54
+        },
+        {
+            "type": "ProximityWidget",
+            "x": 404,
+            "y": 414,
+            "width": 320,
             "height": 54
         }
     ]

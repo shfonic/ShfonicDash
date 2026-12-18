@@ -1,5 +1,6 @@
 {
-    "name": "F2 Qualifying",
+    "name": "Cockpit · Qualifying",
+    "description": "Delta and rev arc, sector times and the qualifying table",
     "skin": "hero",
     "groups": [
         {

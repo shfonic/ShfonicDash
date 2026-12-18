@@ -28,13 +28,19 @@ _EXEMPT: set = set()
 
 
 def _configs() -> set:
-    return {f for f in os.listdir(_CONFIGS) if f.endswith('.json')}
+    """Every config, the rim set (configs/rim/) named with its `rim/` prefix
+    exactly as the screenshot script refers to it."""
+    found = {f for f in os.listdir(_CONFIGS) if f.endswith('.json')}
+    rim = os.path.join(_CONFIGS, 'rim')
+    if os.path.isdir(rim):
+        found |= {f'rim/{f}' for f in os.listdir(rim) if f.endswith('.json')}
+    return found
 
 
 def _referenced() -> set:
     """Config filenames the screenshot script names in a quoted string."""
     with open(_SCRIPT) as f:
-        return set(re.findall(r"'([A-Za-z0-9_]+\.json)'", f.read()))
+        return set(re.findall(r"'((?:rim/)?[A-Za-z0-9_]+\.json)'", f.read()))
 
 
 def test_every_config_is_rendered_by_the_screenshot_script():

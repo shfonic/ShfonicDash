@@ -134,3 +134,72 @@ def test_inactive_tracker_is_noop():
               [LapCompleted(num=1, time=90.0, invalid=False, s1=0, s2=0, s3=0,
                             rewinds=0)])
     assert tr.take(1) is None
+
+
+# --- A source with no lap distance (Forza) --------------------------------
+
+from core.lap_tracker import LineCrossed  # noqa: E402
+
+
+def _forza_frame(u, player_radius, lap_number=1):
+    """As _frame, but the game reports no lap distance."""
+    f = _frame(u, player_radius, lap_number)
+    f.lap_distance = 0.0
+    return f
+
+
+def _done(num=1):
+    return [LapCompleted(num=num, time=90.0, invalid=False, s1=0, s2=0, s3=0,
+                         rewinds=0)]
+
+
+def test_no_lap_distance_places_frames_by_projection():
+    closed = RACING + [RACING[0]]
+    tr = LineTracker(closed, LENGTH)
+    for i in range(720):
+        tr.update(_forza_frame(i / 720, RADIUS + 2.0), [])
+    tr.update(_forza_frame(0.0, RADIUS + 2.0, lap_number=2), _done())
+    prof = tr.take(1)
+    assert prof is not None and len(prof) == len(closed)
+    assert all(18 <= v <= 22 for v in prof)
+
+
+def test_line_crossed_drops_the_run_up():
+    # Run-up driven 10 m outside the line, then the clock restarts at the
+    # line and the lap is driven 2 m outside: none of the run-up may remain.
+    closed = RACING + [RACING[0]]
+    tr = LineTracker(closed, LENGTH)
+    for i in range(540, 720):
+        tr.update(_forza_frame(i / 720, RADIUS + 10.0, lap_number=0), [])
+    tr.update(_forza_frame(0.0, RADIUS + 2.0, lap_number=0),
+              [LineCrossed(lap_num=0, lap_time=8.0)])
+    for i in range(1, 720):
+        tr.update(_forza_frame(i / 720, RADIUS + 2.0, lap_number=0), [])
+    tr.update(_forza_frame(0.0, RADIUS + 2.0, lap_number=1), _done(0))
+    assert all(18 <= v <= 22 for v in tr.take(0))
+
+
+def test_projection_keeps_to_its_own_leg_at_a_crossover():
+    # A figure of eight: near the crossing a car driving off the line is
+    # nearer the *other* leg, so a search of the whole line would hop it
+    # there. Every station must still rise steadily round the lap.
+    n = 400
+
+    def at(u):
+        return (200 * math.sin(2 * math.pi * u), 100 * math.sin(4 * math.pi * u))
+
+    eight = [at(i / n) for i in range(n + 1)]
+    length = sum(math.dist(a, b) for a, b in zip(eight, eight[1:]))
+    tr = LineTracker(eight, length)
+    for i in range(1, 2000):
+        u = 0.1 + i / 2000        # start clear of the crossing (u = 0, 0.5)
+        (x0, z0), (x1, z1) = at(u - 1e-4), at(u + 1e-4)
+        tx, tz = x1 - x0, z1 - z0
+        k = 4.0 / math.hypot(tx, tz)                 # 4 m right of travel
+        x, z = at(u)
+        tr.update(TelemetryData(pos_x=x + tz * k, pos_z=z - tx * k,
+                                pos_valid=True, lap_number=1), [])
+    # Rising, apart from the one wrap past the line's end back to its start.
+    stations = [s for s, _o in tr._buf]
+    drops = [(a, b) for a, b in zip(stations, stations[1:]) if b <= a]
+    assert len(drops) == 1 and drops[0][0] > 0.99 * length and drops[0][1] < 0.01 * length

@@ -1,5 +1,6 @@
 {
-    "name": "F2 Race",
+    "name": "Cockpit · Race",
+    "description": "Delta and rev arc, tyres, DRS, fuel, gaps and pedals",
     "skin": "hero",
     "groups": [
         {

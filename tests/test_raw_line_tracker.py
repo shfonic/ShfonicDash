@@ -101,3 +101,58 @@ def test_take_is_one_shot():
     _complete(tr)
     assert tr.take(1) is not None
     assert tr.take(1) is None
+
+
+# --- A source with no lap distance (Forza) --------------------------------
+
+from core.lap_tracker import LineCrossed  # noqa: E402
+
+
+def _forza(u, radius, lap_number=1):
+    f = _frame(u, radius, lap_number)
+    f.lap_distance = 0.0
+    return f
+
+
+def _points_in_order(path):
+    """Angles of the path's points, unwrapped — rising for a CCW lap."""
+    angs = [math.atan2(z, x) for x, z in path]
+    out = [angs[0]]
+    for a in angs[1:]:
+        while a < out[-1] - math.pi:
+            a += 2 * math.pi
+        out.append(a)
+    return out
+
+
+def test_no_lap_distance_uses_its_own_odometer():
+    # The map's length is longer than the lap driven: the odometer lap must
+    # scale to itself, not fold onto the map length and wrap its end round.
+    tr = RawWorldLineTracker(LENGTH * 1.1, n_stations=N)
+    for i in range(720):
+        tr.update(_forza(i / 720, RADIUS), [])
+    tr.update(_forza(0.0, RADIUS, lap_number=2),
+              [LapCompleted(num=1, time=90.0, invalid=False,
+                            s1=0, s2=0, s3=0, rewinds=0)])
+    path = tr.take(1)
+    assert path is not None and len(path) == N
+    for x_dm, z_dm in path:
+        assert abs(math.hypot(x_dm / 10.0, z_dm / 10.0) - RADIUS) < 2.0
+    angs = _points_in_order(path)
+    assert all(b > a for a, b in zip(angs, angs[1:]))
+    assert angs[-1] - angs[0] > 1.9 * math.pi        # the whole lap, in order
+
+
+def test_line_crossed_starts_the_lap_afresh():
+    tr = RawWorldLineTracker(0.0, n_stations=N)
+    for i in range(540, 720):                         # run-up, 30 m outside
+        tr.update(_forza(i / 720, RADIUS + 30.0, lap_number=0), [])
+    tr.update(_forza(0.0, RADIUS, lap_number=0),
+              [LineCrossed(lap_num=0, lap_time=8.0)])
+    for i in range(1, 720):
+        tr.update(_forza(i / 720, RADIUS, lap_number=0), [])
+    tr.update(_forza(0.0, RADIUS, lap_number=1),
+              [LapCompleted(num=0, time=90.0, invalid=False,
+                            s1=0, s2=0, s3=0, rewinds=0)])
+    for x_dm, z_dm in tr.take(0):
+        assert abs(math.hypot(x_dm / 10.0, z_dm / 10.0) - RADIUS) < 2.0

@@ -1,4 +1,5 @@
 {
     "name": "DeLorean DMC-12 — Back to the Future",
+    "description": "The DMC-12's own custom dashboard",
     "python_class": "dashboard.delorean_dashboard.DeLoreanDashboard"
 }

@@ -56,6 +56,8 @@ def route(url):
             html = web_app.render_browse(logs, sel)
         elif path == "/app/favourites":
             html = web_app.render_favourites(logs, _one(query, "page") or 1)
+        elif path == "/app/wheel":
+            html = web_app.render_wheel()
         elif path == "/app/trophies":
             html = web_app.render_trophies(logs)
         elif path.startswith("/app/trophy/"):
@@ -68,6 +70,8 @@ def route(url):
             html = web_app.render_driver(logs, saved=_one(query, "saved") == "1")
         elif path == "/app/tracks":
             html = web_app.render_tracks(tracks)
+        elif path.startswith("/app/tracks/"):
+            html = web_app.render_track_group(tracks, unquote(path[len("/app/tracks/"):]))
         elif path.startswith("/app/track/") and path.endswith("/map"):
             fname = unquote(path[len("/app/track/"):-len("/map")])
             html = web_app.render_track_viewer(tracks, fname)

@@ -1,0 +1,42 @@
+{
+  "wheel": "Logitech RS50",
+  "platform": "Xbox",
+  "source": "https://support.logi.com/hc/en-gb/articles/34742210613655-Logitech-RS50-Racing-Wheel-In-Game-Settings",
+  "captured": "2026-08-24",
+  "fields": ["mode", "filter", "dampener", "tf_audio", "angle"],
+  "field_labels": {
+    "mode": "COMPAT MODE",
+    "filter": "FFB FILTER",
+    "dampener": "DAMPENER",
+    "tf_audio": "TF AUDIO",
+    "angle": "ANGLE"
+  },
+  "games": [
+    {"name": "Assetto Corsa", "mode": "RS", "filter": "4", "dampener": "100", "tf_audio": "", "angle": "Set per car"},
+    {"name": "Assetto Corsa Competizione", "mode": "PRO", "filter": "8", "dampener": "70", "tf_audio": "30", "angle": "1080"},
+    {"name": "Dakar Desert Rally", "mode": "RS", "filter": "7", "dampener": "OFF", "tf_audio": "", "angle": "900"},
+    {"name": "DIRT 5", "mode": "RS", "filter": "5", "dampener": "50", "tf_audio": "", "angle": "600"},
+    {"name": "Dirt Rally 2.0", "mode": "RS", "filter": "6", "dampener": "20", "tf_audio": "50", "angle": "Set per car"},
+    {"name": "EA Sports WRC", "mode": "RS", "filter": "6", "dampener": "15", "tf_audio": "", "angle": "2700"},
+    {"name": "F1 25", "mode": "RS", "filter": "5", "dampener": "70", "tf_audio": "20", "angle": "360",
+     "note": "Angle corrected to 360 — EA changed it and Logitech's page still lists 2700 (2026-08-24)."},
+    {"name": "Forza Horizon 4", "mode": "RS", "filter": "8", "dampener": "30", "tf_audio": "", "angle": "1080"},
+    {"name": "Forza Horizon 5", "mode": "RS", "filter": "6", "dampener": "30", "tf_audio": "", "angle": "900"},
+    {"name": "Forza Horizon 6", "mode": "RS", "filter": "5", "dampener": "OFF", "tf_audio": "", "angle": "900"},
+    {"name": "Forza Motorsport (2023)", "mode": "RS", "filter": "8", "dampener": "15", "tf_audio": "100", "angle": "2700"},
+    {"name": "GRID (2019)", "mode": "RS", "filter": "7", "dampener": "15", "tf_audio": "45", "angle": "Change per car"},
+    {"name": "GRID Legends", "mode": "PRO", "filter": "7", "dampener": "15", "tf_audio": "", "angle": "Change per car"},
+    {"name": "Monster Truck Championship", "mode": "RS", "filter": "11", "dampener": "25", "tf_audio": "25", "angle": "1080"},
+    {"name": "NASCAR 25", "mode": "RS", "filter": "5", "dampener": "30", "tf_audio": "", "angle": "2700"},
+    {"name": "NASCAR Heat 5", "mode": "RS", "filter": "4", "dampener": "50", "tf_audio": "", "angle": "2700"},
+    {"name": "Need For Speed: Heat", "mode": "RS", "filter": "8", "dampener": "70", "tf_audio": "", "angle": "360"},
+    {"name": "Project Cars 2", "mode": "RS", "filter": "5", "dampener": "50", "tf_audio": "", "angle": "2700"},
+    {"name": "Project Cars 3", "mode": "RS", "filter": "5", "dampener": "50", "tf_audio": "", "angle": "900"},
+    {"name": "Project Motor Racing", "mode": "RS", "filter": "1", "dampener": "20", "tf_audio": "", "angle": "2700"},
+    {"name": "Roadcraft", "mode": "RS", "filter": "5", "dampener": "30", "tf_audio": "85", "angle": "700"},
+    {"name": "Taxi Life", "mode": "RS", "filter": "6", "dampener": "20", "tf_audio": "", "angle": "900"},
+    {"name": "The Crew Motorfest", "mode": "RS", "filter": "5", "dampener": "50", "tf_audio": "", "angle": "2700"},
+    {"name": "World Of Outlaws", "mode": "RS", "filter": "8", "dampener": "80", "tf_audio": "", "angle": "2700"},
+    {"name": "Wreckfest", "mode": "RS", "filter": "8", "dampener": "90", "tf_audio": "", "angle": "Set per car"}
+  ]
+}

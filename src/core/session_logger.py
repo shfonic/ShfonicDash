@@ -4,7 +4,8 @@ import math
 import os
 from datetime import datetime, timedelta
 
-from core.lap_tracker import LapCompleted, LapInvalidated, LapTracker, Restart, Rewind
+from core.lap_tracker import (LapCompleted, LapInvalidated, LapTracker, LineCrossed,
+                              Restart, Rewind)
 from core.line_tracker import LineTracker
 from core.raw_line_tracker import RawWorldLineTracker
 from core.telemetry_model import TelemetryData
@@ -14,13 +15,16 @@ from version import __version__
 _LOG_VERSION = 1
 
 # Sessions and games for which we record the player's line against the recorded
-# racing line (racing-line adherence coaching). F1 25/26 is the only source that
-# populates world position. We capture in **every** session type — a race or a
-# practice run is just as worth reflecting on as a hotlap — and let the analysis
+# racing line (racing-line adherence coaching): the sources that populate world
+# position and can have a recorded map (F1 25/26, F1 2017, Forza Motorsport).
+# We capture in **every** session type — a race or a practice run is just as
+# worth reflecting on as a hotlap — and let the analysis
 # layer (sessionlog.lines) decide what counts (push laps, on-line laps). A track
 # with no recorded line for the driven class still records no `P` rows.
 _LINE_SESSIONS = {"hotlap", "qualifying", "practice", "race"}
-_LINE_GAMES = {"f1_25"}
+# Forza Motorsport (v0.147.0) reports no lap distance; the line trackers place
+# its frames themselves (projection onto the line / their own odometer).
+_LINE_GAMES = {"f1_25", "f1_17", "fm"}
 
 _META_KEYS = ["version", "app_version", "started_at", "game", "session_type",
               "session_subtype", "session_type_raw", "car_class", "car_name",
@@ -142,7 +146,14 @@ class SessionLogger:
         # Per-session tracking for summary stats
         self._rewind_count = 0
         self._restart_count = 0
-        self._completed_laps: list = []     # (lap_time, was_invalid) per completed lap
+        # [lap_num, lap_time, game_invalid, driver_invalid] per completed lap.
+        # The lap number is kept so a lap the driver invalidates after it was
+        # written still counts as invalid in the Z summary.
+        self._completed_laps: list = []
+        # Driver verdicts on the lap still running, by number: applied when
+        # its L row is written (see set_lap_invalid).
+        self._running_verdict: dict = {}
+        self._current_lap = None          # lap number of the latest frame
         self._event_header_written = False
         self._prev_pit_limiter = False
         self._prev_in_pits = False
@@ -170,6 +181,33 @@ class SessionLogger:
     def lap_count(self) -> int:
         """Completed laps in the current session file."""
         return len(self._completed_laps)
+
+    def set_lap_invalid(self, lap_num: int, invalid: bool = True) -> bool:
+        """The driver's own verdict on a lap: a `V,<lap_num>,<1|0>,<scope>`
+        row, written at once, last wins. An undo (`0`) only withdraws the
+        driver's flag, never the game's.
+
+        Lap numbers are not unique in a session — F1 qualifying restarts the
+        count for each run — so the row says which lap it means. `next` is
+        the lap still running (the lap number of the latest frame): it
+        applies to the next L row of that number. `last` is one already
+        written: the most recent L row of that number. The scope is chosen
+        here, so an undo given after the line crossing finds the lap it is
+        undoing. Returns whether a row was written."""
+        if self._writer is None or lap_num < 0:
+            return False
+        running = lap_num == self._current_lap
+        scope = "next" if running else "last"
+        self._writer.writerow(["V", lap_num, 1 if invalid else 0, scope])
+        self._file.flush()
+        if running:
+            self._running_verdict[lap_num] = bool(invalid)
+        else:
+            for entry in reversed(self._completed_laps):
+                if entry[0] == lap_num:
+                    entry[3] = bool(invalid)
+                    break
+        return True
 
     def set_focus(self, focus_id: str) -> None:
         """Record the driver's chosen session focus as an `F` row.
@@ -262,6 +300,7 @@ class SessionLogger:
             if data.participants:
                 self._last_participants = data.participants
 
+        self._current_lap = data.lap_number
         events = self._tracker.update(data)
         # Feed the same frame + events to the line tracker (it reacts to the
         # lap/rewind events rather than re-detecting them) before draining them.
@@ -270,6 +309,14 @@ class SessionLogger:
         if self._raw_line_tracker is not None:
             self._raw_line_tracker.update(data, events)
         for event in events:
+            if (isinstance(event, (Restart, LineCrossed))
+                    and event.lap_num in self._running_verdict):
+                # The flagged attempt was abandoned (or was the run-up): the
+                # next L row of this number is a fresh attempt. The `next` V
+                # row already written would land on it, so withdraw it.
+                del self._running_verdict[event.lap_num]
+                self._writer.writerow(["V", event.lap_num, 0, "next"])
+                self._file.flush()
             if isinstance(event, Rewind):
                 self._rewind_count += 1
                 self._write_event(event.lap_num, event.lap_time, "rewind",
@@ -437,6 +484,7 @@ class SessionLogger:
         self._rewind_count = 0
         self._restart_count = 0
         self._completed_laps = []
+        self._running_verdict = {}
         self._event_header_written = False
         self._prev_pit_limiter = False
         self._prev_in_pits = False
@@ -551,8 +599,11 @@ class SessionLogger:
         trl   = round(tyres[2], 1) if tyres[2] else ""
         trr   = round(tyres[3], 1) if tyres[3] else ""
 
-        invalid = 1 if lap.invalid else 0
-        self._completed_laps.append((round(lap.time, 3), bool(invalid)))
+        # The game's verdict, or the driver's given while the lap was run.
+        driver = self._running_verdict.pop(lap.num, False)
+        invalid = 1 if (lap.invalid or driver) else 0
+        self._completed_laps.append([lap.num, round(lap.time, 3),
+                                     bool(lap.invalid), driver])
 
         # Delta vs the best CLEAN lap so far this session — tracked here,
         # independent of the live telemetry delta/best_lap fields. Those
@@ -566,7 +617,7 @@ class SessionLogger:
         # snapshots, so it can't be raced by the live UDP thread.
         prior_best = self._session_best_lap
         delta = round(lap.time - prior_best, 3) if prior_best > 0 else ""
-        if not lap.invalid and not lap.rewinds and (
+        if not invalid and not lap.rewinds and (
                 self._session_best_lap == 0.0 or lap.time < self._session_best_lap):
             self._session_best_lap = lap.time
 
@@ -643,15 +694,18 @@ class SessionLogger:
     def _write_summary(self) -> None:
         if self._writer is None or not self._completed_laps:
             return
-        clean = [t for t, inv in self._completed_laps if not inv]
-        fastest   = round(min(t for t, _ in self._completed_laps), 3)
+        # The driver's verdicts count as invalid exactly as the game's do.
+        laps = [(t, game or driver)
+                for _n, t, game, driver in self._completed_laps]
+        clean = [t for t, inv in laps if not inv]
+        fastest   = round(min(t for t, _ in laps), 3)
         avg_clean = round(sum(clean) / len(clean), 3) if clean else ""
         if len(clean) >= 2:
             mean = sum(clean) / len(clean)
             std_dev = round(math.sqrt(sum((t - mean) ** 2 for t in clean) / (len(clean) - 1)), 3)
         else:
             std_dev = ""
-        invalid_count = sum(1 for _, inv in self._completed_laps if inv)
+        invalid_count = sum(1 for _, inv in laps if inv)
         self._writer.writerow(["Z", "fastest_lap",   fastest])
         self._writer.writerow(["Z", "avg_clean_lap", avg_clean])
         self._writer.writerow(["Z", "std_dev",       std_dev])

@@ -1,4 +1,5 @@
 {
     "name": "LCD Race",
+    "description": "A single-colour LCD panel, like a Formula Ford or kart display",
     "python_class": "dashboard.lcd_dashboard.LCDDashboard"
 }

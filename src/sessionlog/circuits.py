@@ -67,11 +67,26 @@ _F1_CIRCUITS = {
     "Zandvoort Reverse":     ("Circuit Zandvoort (Reverse)", "Zandvoort", "Netherlands", "NL", 4259),
 }
 
+# F1 2017 drove one circuit the modern games no longer visit. Everything else
+# on its calendar is a circuit above, so the 2017 table is that table plus
+# Sepang rather than a second hand-maintained copy that would drift from it.
+#
+# The *track maps* are still per game — a 2017 Silverstone and a 2025
+# Silverstone are different layouts, recorded separately under the `f1_17`
+# and `f1_25` game ids. What is shared here is only what the circuit IS: its
+# real name, where in the world it is, and roughly how long a lap of it is.
+_F1_2017_ONLY = {
+    "Sepang": ("Sepang International Circuit", "Sepang", "Malaysia", "MY", 5543),
+}
+
+_F1_2017_CIRCUITS = dict(_F1_CIRCUITS, **_F1_2017_ONLY)
+
 _FIELDS = ("full_name", "city", "country", "country_code", "length_m")
 
 # game id -> its circuit table. Games absent from here have no track names.
 _BY_GAME = {
     "f1_25": _F1_CIRCUITS,
+    "f1_17": _F1_2017_CIRCUITS,
 }
 
 

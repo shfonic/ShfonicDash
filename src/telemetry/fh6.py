@@ -12,12 +12,20 @@ import logging
 import struct
 import socket
 import threading
+import time
 
 from telemetry.base import TelemetrySource, TelemetryData
 from telemetry.forza_rpm import RpmCalibrator
 from telemetry.forza_cars import ForzaCar, load_forza_cars
 
 log = logging.getLogger("fh6")
+
+
+def _f_to_c(f: float) -> float:
+    """Data Out reports tyre temperatures in FAHRENHEIT; everything here —
+    the tyre widgets' cold/hot thresholds, the rim, the session log — is
+    Celsius. Passed through raw, a tyre at a healthy 93 C read as 200."""
+    return round((f - 32.0) * 5.0 / 9.0, 1)
 
 _PORT = 5301
 _PACKET_SIZE = 324
@@ -129,6 +137,9 @@ class FH6Telemetry(TelemetrySource):
                 continue
             except OSError:
                 break
+            # Stamped before any filtering: a packet of the wrong size still
+            # proves the game is sending, which is all this answers.
+            self._last_packet = time.monotonic()
             if self._recorder:
                 self._recorder.write(raw)
             if len(raw) != _PACKET_SIZE:
@@ -216,7 +227,7 @@ class FH6Telemetry(TelemetrySource):
             best_lap=round(best_lap, 3),
             lap_number=int(lap_num),
             position=int(race_pos),
-            tyre_temp=(round(t_fl, 1), round(t_fr, 1), round(t_rl, 1), round(t_rr, 1)),
+            tyre_temp=tuple(_f_to_c(t) for t in (t_fl, t_fr, t_rl, t_rr)),
             fuel_remaining=round(fuel * 100.0, 1),
             fuel_capacity=100.0,
             fuel_per_lap=0.0,

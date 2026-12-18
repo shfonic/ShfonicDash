@@ -328,9 +328,10 @@ def format_for_ai(session, *, profile=None, track_map=None, journal_entry=None):
     has_rewinds  = any(lap.get('rewinds', 0) for lap in laps)
     has_restarts = any(lap.get('restarts', 0) for lap in laps)
 
-    lap_classes = classify_laps(session)   # out/in/sc/start/cooldown per lap
+    lap_classes = classify_laps(session)   # out/in/sc/start/cooldown|slow
     _CLASS_NOTE = {'in': 'in', 'out': 'out', 'in/out': 'in/out',
-                   'sc': 'SC', 'start': 'start', 'cooldown': 'cool'}
+                   'sc': 'SC', 'start': 'start', 'cooldown': 'cool',
+                   'slow': 'slow'}
 
     lines.append("")
     hdr = f"{'LAP':>3}  {'V':<1}"
@@ -1003,8 +1004,27 @@ def format_for_ai(session, *, profile=None, track_map=None, journal_entry=None):
                      "Read them with the surrounding events: a rewind just "
                      "after reads as crashed-then-flashed-back, and a penalty "
                      "detail may name the infringement and the other driver.")
-    is_f1 = (session.get('game') or '').lower().startswith('f1')
+    is_f1   = (session.get('game') or '').lower().startswith('f1')
+    stype_l = (session.get('session_type') or '').strip().lower()
     cooldown_nums = sorted(n for n, c in lap_classes.items() if c == 'cooldown')
+    slow_nums     = sorted(n for n, c in lap_classes.items() if c == 'slow')
+    if slow_nums:
+        nums   = ", ".join(str(n) for n in slow_nums)
+        plural = len(slow_nums) > 1
+        not_push = ("are not representative push laps" if plural else
+                    "is not a representative push lap")
+        not_cool = ("they are NOT deliberate cooldown or recharge laps"
+                    if plural else
+                    "it is NOT a deliberate cooldown or recharge lap")
+        lines.append(f"• Lap{'s' if plural else ''} {nums} "
+                     f"{'were' if plural else 'was'} driven well off the pace "
+                     f"of the laps either side (marked 'slow' in the lap "
+                     f"table) and {not_push}. This "
+                     f"is a time trial, so {not_cool}: the likely cause is a "
+                     "mistake, a spin or a trip down a run-off area that the "
+                     "game did not invalidate. Exclude from pace aggregates, "
+                     "but treat as a driving error worth coaching — do not "
+                     "excuse it as intentional.")
     if cooldown_nums:
         nums   = ", ".join(str(n) for n in cooldown_nums)
         plural = len(cooldown_nums) > 1
@@ -1014,12 +1034,11 @@ def format_for_ai(session, *, profile=None, track_map=None, journal_entry=None):
                      "laps — tyre prep, ERS recharge; marked 'cool' in the "
                      "lap table). Treat as intentional, not driving errors, "
                      "and exclude from pace and consistency analysis.")
-    elif is_f1 and ('QUAL' in stype or 'PRACT' in stype):
+    elif is_f1 and stype_l != 'hotlap' and ('QUAL' in stype or 'PRACT' in stype):
         lines.append("• This is an F1 practice/qualifying session: slow laps before or after "
                      "a fast lap are likely deliberate cooldown/battery-recharge (ERS) laps "
                      "between runs — treat them as intentional, not driving errors, and "
                      "exclude them from pace and consistency analysis.")
-    stype_l = (session.get('session_type') or '').strip().lower()
     if stype_l == 'qualifying':
         lines.append("• This is a qualifying session: the result is the story. "
                      "Coach the outcome — position, gap to pole and to the "
@@ -1032,7 +1051,10 @@ def format_for_ai(session, *, profile=None, track_map=None, journal_entry=None):
                      "maximum-attack attempt at the same conditions. Judge "
                      "outright pace and conversion — completing clean laps at "
                      "the pace shown. Fuel, tyre wear and traffic do not "
-                     "apply; restarts are abandoned attempts, not mistakes.")
+                     "apply; restarts are abandoned attempts, not mistakes. "
+                     "There are no cool-down or recharge laps in a time "
+                     "trial, so a lap well off the pace either side of it is "
+                     "a lap that went wrong, not a plan.")
     elif stype_l == 'practice':
         lines.append("• This is a practice session: expect several run plans "
                      "(race sims, qualifying sims, tyre tests) with different "

@@ -787,6 +787,50 @@ def test_no_p_rows_without_map(tmp_path):
     assert [r for r in rows if r and r[0] == "L"]   # laps still logged
 
 
+def test_forza_hotlap_with_a_map_writes_p_and_w_rows(tmp_path):
+    """Forza reports no lap distance: the line trackers place frames
+    themselves, and the run-up before the line is not part of lap 0."""
+    import json
+    import math
+    import os
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    tracks = tmp_path / "tracks"
+    tracks.mkdir()
+    r, n = 100.0, 60
+    racing = [[r * math.cos(2 * math.pi * i / n), r * math.sin(2 * math.pi * i / n)]
+              for i in range(n + 1)]
+    with open(os.path.join(str(tracks), "fm_ring-club.json"), "w") as f:
+        json.dump({"format_version": 1, "game": "fm", "track": "Ring (Club)",
+                   "layout": "Club", "game_track_length_m": 2 * math.pi * r,
+                   "lines": {"fm": {"racing_line": racing, "racing_attempts": 2}}}, f)
+    lg = SessionLogger(str(logs))
+
+    def frame(u, radius, lap, lap_time, last_lap=0.0):
+        a = 2 * math.pi * u
+        lg.update(TelemetryData(
+            game="fm", session_type="hotlap", car_class="fm",
+            track="Ring (Club)", lap_number=lap, lap_time=lap_time,
+            last_lap=last_lap, pos_x=radius * math.cos(a),
+            pos_z=radius * math.sin(a), pos_valid=True))
+
+    steps = 240
+    for i in range(180, steps):                  # run-up, 10 m outside
+        frame(i / steps, r + 10.0, 0, (i - 179) * 0.05)
+    for i in range(steps):                       # lap 0, 2 m outside
+        frame(i / steps, r + 2.0, 0, 0.01 + i * 0.3)
+    frame(0.0, r + 2.0, 1, 0.01, last_lap=72.0)  # lap 0 completes
+
+    rows = _rows(lg)
+    assert not [x for x in rows if x and x[0] == "E" and "rewind" in x]
+    p_rows = [x for x in rows if x and x[0] == "P"]
+    assert p_rows and p_rows[0][1] == "0"
+    vals = [int(v) for v in p_rows[0][2:]]
+    assert all(17 <= v <= 23 for v in vals)
+    w_rows = [x for x in rows if x and x[0] == "W"]
+    assert w_rows and w_rows[0][1] == "0"
+
+
 # ── finish(): the classification packet ends the race ────────────────────────
 
 def _race_to_the_flag(lg):

@@ -32,7 +32,8 @@ borrowing a line.
 |---|---|---|
 | `format_version` | int | `FORMAT_VERSION` (currently `1`) |
 | `game` | str | source game id, e.g. `f1_25` |
-| `track` | str | track name from telemetry, e.g. `Melbourne` |
+| `track` | str | track name from telemetry, e.g. `Melbourne`. For games with several configurations per circuit it names the configuration too — Forza Motorsport: `Road Atlanta (Club)` — so each configuration is its own map file |
+| `layout` | str | the configuration alone (`Club`), `""` where the game reports none *(optional, default `""`)* |
 | `game_track_length_m` | float | length from the game, for a sanity check |
 | `notes` | str | free-text track notes (e.g. "missing F2 line"), all classes |
 | `orientation` | float | **cosmetic** display rotation in degrees (0 = north-up, as recorded); turns every top-down map view, coordinates untouched *(optional, default 0)* |
@@ -42,7 +43,7 @@ borrowing a line.
 | `left_edge` / `right_edge` | list[400] | track edges, resampled to a common distance-station grid *(shared)* |
 | `pit_lane` | list | open polyline (entry → exit), RDP-simplified; box stop speed-gated out *(shared)* |
 | `sf_line` | dict | `{"pos": [x, z], "heading": rad}` — the start/finish line *(shared)* |
-| `sectors` | list | `[{"index", "pos": [x, z], "lap_dist_m"}]` — boundary *positions* (for colourising) *(shared)* |
+| `sectors` | list | `[{"index", "pos": [x, z], "lap_dist_m"}]` — boundary *positions* (for colourising) *(shared)*. `index` is the sector the line begins, 0-based as the game counts (S2 = 1, S3 = 2); `pos` is a world point on the track. Captured by the recorder from the game's sector field, or **placed by hand** — in the map editor (v0.150.0), or by tapping MARK in the recorder as the car passes each sector board (v0.155.0) — the only source for a game that reports no sectors, such as Forza Motorsport |
 | `sections` | list | labelled corners/straights/complexes — **added by the viewer/companion**, see below *(shared)* |
 | `lines` | dict | **per car class**: `{car_class: {racing_line, racing_attempts, gears, notes}}`, see below |
 

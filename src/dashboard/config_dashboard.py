@@ -61,7 +61,15 @@ Top-level keys:
                     ``edges`` restricts the outline to named sides
                     (``["top"]``) — a region crowded by its neighbour drops the
                     side that faces it rather than being nudged away.
+    ``flag_banner`` ``"header"`` when the layout announces flags itself (the
+                    GT boards' header banner): the manager then keeps the
+                    screen-edge frame but drops its bottom word banner.
     ``widgets``     the widget list.
+
+Per-widget ``no_shift_lights``: a dict merged over that widget's entry when
+the driver has switched the shift-light strip off (SETTINGS → DATA). It lets a
+layout *reflow* into the space the strip leaves — new ``y``/``height``, or an
+option such as the gear tile's ``rev_bar`` — rather than leaving it empty.
 """
 
 import json
@@ -107,17 +115,31 @@ def find_config(name: str) -> str:
 class ConfigDashboard(Dashboard):
     """A dashboard whose layout is fully defined by a JSON config file."""
 
-    def __init__(self, config_path: str, width: int, height: int):
+    def __init__(self, config_path: str, width: int, height: int,
+                 hide_types=frozenset()):
         super().__init__(width, height)
+        # Widget types the driver has switched off globally (e.g. the shift
+        # lights, on a wheel with LEDs of its own). Skipped at build time, so
+        # the layout keeps its shape and the space is simply left empty.
+        self._hide_types = frozenset(hide_types)
         self._bg      = None      # None → the skin's / theme's BG at render time
         self._skin    = None
         self._groups  = []
         self._widgets = []
+        self.own_flag_banner = False
         self._load(config_path)
+
+    @property
+    def skin(self) -> str | None:
+        """The config's skin id — the manager draws its takeovers in the
+        board look when it is ``gt``."""
+        return self._skin
 
     def _load(self, path: str) -> None:
         with open(path) as f:
             cfg = json.load(f)
+
+        self.own_flag_banner = cfg.get('flag_banner') == 'header'
 
         bg = cfg.get('background')
         if bg:
@@ -146,6 +168,11 @@ class ConfigDashboard(Dashboard):
         for entry in cfg.get('widgets', []):
             entry  = dict(entry)                      # don't mutate the parsed dict
             wtype  = entry.pop('type')
+            if wtype in self._hide_types:
+                continue
+            reflow = entry.pop('no_shift_lights', None)
+            if reflow and 'ShiftLightsWidget' in self._hide_types:
+                entry.update(reflow)
             x      = int(entry.pop('x'))
             y      = int(entry.pop('y'))
             width  = int(entry.pop('width'))

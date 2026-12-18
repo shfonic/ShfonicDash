@@ -10,9 +10,10 @@ it returns — one instance per consumer because they reset at different times.
 Rewind detection:
   * S/F-crossing rewind — lap_number goes backwards.
   * Mid-lap rewind — lap_number unchanged but the streamed lap_time jumps
-    backwards. A rewind restores an earlier point of the lap, so lap_time is
-    the reliable signal; no magnitude threshold is applied beyond a small
-    epsilon for float noise.
+    back by more than `_REWIND_MIN_JUMP_S` while the car did not go forwards
+    (`_REWIND_FORWARD_M`) — or, for a source with no lap distance, while the
+    car was teleported rather than driven on (`_REWIND_TELEPORT_M`; Forza's
+    lap clock restarts at the line without a lap-number change).
 
 Restart detection:
   * "Restart lap" (F1 Time Trial) also jumps lap_time backwards on the same
@@ -32,6 +33,7 @@ Pit stops / garage visits:
 """
 
 import logging
+import math
 from dataclasses import dataclass
 
 from core.telemetry_model import TelemetryData
@@ -64,6 +66,22 @@ _REWIND_MIN_JUMP_S = 1.0
 # relying on the time test alone. A car at 250 km/h covers ~1.2 m per frame at
 # 60 fps, so 5 m is well clear of ordinary per-frame movement.
 _REWIND_FORWARD_M = 5.0
+
+# A flashback also *moves the car*: it lands back where the car was seconds
+# ago. For a source with no lap distance (Forza) the forward-motion test above
+# cannot run, and Forza has a lap clock that falls back to ~0 at the start/
+# finish line with no change of lap number — after the run-up of a hotlap and
+# after a restart (session_20261213_2126_race.csv: both logged as rewinds,
+# neither driven as one). The car's position separates the two: at the line it
+# moves on by one frame's driving, after a flashback it is somewhere else.
+# Consecutive snapshots are one dashboard frame apart — under 3 m at 300 km/h
+# and 30 fps, and still under 6 m if a Pi 3 drops to 15 fps — while a
+# flashback of the 1 s minimum at 54 km/h is 15 m.
+#
+# Only used where neither frame reports a lap distance: F1 has the distance
+# test already, and its position arrives in a different packet from its lap
+# clock, so a real flashback's position can land a frame late.
+_REWIND_TELEPORT_M = 15.0
 
 # Two logged laps whose times match to within this are treated as the same lap.
 # Used by the race-finish flush to skip games that DO tick the counter at the
@@ -100,6 +118,16 @@ class Restart:
 
 
 @dataclass
+class LineCrossed:
+    """The car crossed the start/finish line without the lap number changing:
+    Forza's lap clock restarts there after a hotlap run-up or a restart. Only
+    reported for a source with no lap distance (the position test that tells
+    it from a flashback). A consumer that buffers a lap begins a fresh one."""
+    lap_num: int      # lap number reported on both sides of the line
+    lap_time: float   # lap time immediately before the clock restarted
+
+
+@dataclass
 class LapInvalidated:
     lap_num: int      # lap that just became invalid
     lap_time: float   # elapsed lap time at the moment of invalidation
@@ -112,8 +140,14 @@ class LapTracker:
 
     def reset(self) -> None:
         self._prev_lap_num      = 0
+        # Whether any frame has been seen yet. Distinct from `_prev_lap_num ==
+        # 0`, which is also a real lap number in a game that counts from zero —
+        # see the completion guard below.
+        self._seen_a_frame      = False
         self._prev_lap_time     = 0.0
         self._prev_lap_distance = 0.0
+        self._prev_pos = None    # (x, z) of the last frame with a position
+        self._line_reset = False # set by _is_flashback: the clock reset at the line
         self._pending_s1 = 0.0   # latest non-zero sector1_time seen
         self._pending_s2 = 0.0   # latest non-zero sector2_time seen (cumulative)
         self._pending_invalid = False
@@ -147,6 +181,17 @@ class LapTracker:
         """
         if self._prev_lap_time - data.lap_time < _REWIND_MIN_JUMP_S:
             return False
+        if (data.lap_distance == 0.0 and self._prev_lap_distance == 0.0
+                and data.pos_valid and self._prev_pos is not None):
+            moved = math.hypot(data.pos_x - self._prev_pos[0],
+                               data.pos_z - self._prev_pos[1])
+            if moved < _REWIND_TELEPORT_M:
+                self._line_reset = True
+                log.info("lap clock reset with the car moving on %.1f m "
+                         "(lap %s, %.3f→%.3f s) — the line, not a flashback",
+                         moved, data.lap_number, self._prev_lap_time,
+                         data.lap_time)
+                return False
         return data.lap_distance <= self._prev_lap_distance + _REWIND_FORWARD_M
 
     def _log_rewind(self, kind: str, data: TelemetryData, lap_num: int) -> None:
@@ -182,8 +227,9 @@ class LapTracker:
 
     def update(self, data: TelemetryData) -> list:
         """Feed one telemetry snapshot; return events
-        (Rewind / Restart / LapInvalidated / LapCompleted)."""
+        (Rewind / Restart / LineCrossed / LapInvalidated / LapCompleted)."""
         events = []
+        self._line_reset = False
 
         # The pit/garage teleport spans the in_pits window plus the first tick
         # after it clears (the exit teleport arrives with pit status already 0).
@@ -270,6 +316,8 @@ class LapTracker:
                 self._log_rewind("mid-lap", data, lap_num)
                 events.append(Rewind(lap_num, self._prev_lap_time,
                                      self._prev_lap_distance, crossed_sf=False))
+            elif self._line_reset:
+                events.append(LineCrossed(lap_num, self._prev_lap_time))
             else:
                 # Lap-clock jitter. Deliberately falls through without touching
                 # the pending sectors: the old code cleared them on any 50 ms
@@ -292,9 +340,19 @@ class LapTracker:
             self._prev_lap_num      = lap_num
             self._prev_lap_time     = data.lap_time
             self._prev_lap_distance = data.lap_distance
+            self._seen_a_frame      = True
+            self._remember_pos(data)
             return events
 
-        if lap_num > self._prev_lap_num and self._prev_lap_num > 0 and data.last_lap > 0:
+        # A lap completes when the number ticks up. The second clause is about
+        # *having a previous frame to compare with*, not about the lap number
+        # being positive: joining a session already at lap 5 must not report a
+        # phantom completion of laps 1–4. It used to be `_prev_lap_num > 0`,
+        # which conflates the two and silently drops the first completed lap in
+        # any game that numbers laps from zero — F1 2017 does, so three laps
+        # driven were logged as two.
+        if (lap_num > self._prev_lap_num and self._seen_a_frame
+                and data.last_lap > 0):
             ps1, ps2 = self._pending_s1, self._pending_s2
             s2 = ps2 - ps1 if ps2 > ps1 else 0.0
             s3 = data.last_lap - ps2 if ps2 > 0 and data.last_lap > ps2 else 0.0
@@ -311,6 +369,13 @@ class LapTracker:
             self._lap_rewinds = 0
 
         self._prev_lap_num      = lap_num
+        self._seen_a_frame      = True
         self._prev_lap_time     = data.lap_time
         self._prev_lap_distance = data.lap_distance
+        self._remember_pos(data)
         return events
+
+    def _remember_pos(self, data: TelemetryData) -> None:
+        # A frame without a position forgets the last one rather than keeping
+        # it: comparing across a gap would measure the gap, not one frame.
+        self._prev_pos = (data.pos_x, data.pos_z) if data.pos_valid else None

@@ -1,5 +1,6 @@
 {
     "name": "Tuner",
+    "description": "Neon dials and segment numerals for a tuner car",
     "skin": "neon",
     "groups": [
         {

@@ -1,5 +1,5 @@
 """
-Sync the shared sessionlog library into the ShfonicDashCapture app.
+Sync shared files into the apps that vendor copies of them.
 
 The canonical code lives in src/sessionlog/ in this repo. ShfonicDashCapture
 carries a vendored copy because Pythonista has no pip and its only sync
@@ -14,6 +14,13 @@ the Dash's questions with the Dash's ids) plus `docs/session-log-format.md` as
 the spec its tests read. It has its own drift test, but that only runs when
 someone runs *that* app's suite, so a change made here can sit unnoticed;
 CAPTURE_FILES puts both under --check so the drift surfaces from this repo.
+
+**ShfonicDashRim** (the steering-wheel rim display firmware) vendors
+`docs/rim-protocol.md` alone. It is a C++/PlatformIO repo that shares no
+Python with this one, but both ends have to agree on a byte layout, and a
+wire format that drifts fails in the most expensive way available: silently,
+with plausible-looking numbers on a display in a moving car. Same reasoning
+as the capture app's copy of the session-log spec.
 
 The vendored copy is never edited by hand — change it here, re-sync, and
 commit each repo.
@@ -52,40 +59,62 @@ CAPTURE_FILES = (
 )
 
 
+RIM = os.environ.get(
+    'SHFONIC_RIM_DIR',
+    os.path.join(os.path.dirname(HERE), 'ShfonicDashRim'))
+
+# (canonical path relative to this repo, path relative to the rim repo).
+RIM_FILES = (
+    (os.path.join('docs', 'rim-protocol.md'),
+     os.path.join('docs', 'rim-protocol.md')),
+)
+
+
 def _sha256(path):
     with open(path, 'rb') as f:
         return hashlib.sha256(f.read()).hexdigest()
 
 
-def _capture_diff():
-    """Drift in the capture app's two vendored files.
+# Every vendor, as (label, destination root, files). One loop over this
+# rather than a function per app: the third copy of the same ten lines is
+# where the two would start behaving differently.
+VENDORS = (
+    ('capture', CAPTURE, CAPTURE_FILES),
+    ('rim', RIM, RIM_FILES),
+)
 
-    Absent when that app isn't checked out on this machine — its own suite
-    skips the same way — so a missing folder is silence, not a failure.
+
+def _capture_diff():
+    """Drift in every vendored file, across every vendor.
+
+    A vendor that isn't checked out on this machine is skipped — its own
+    suite skips the same way — so a missing folder is silence, not a failure.
     """
-    if not os.path.isdir(CAPTURE):
-        return []
     problems = []
-    for canonical, rel in CAPTURE_FILES:
-        dst = os.path.join(CAPTURE, rel)
-        if not os.path.exists(dst):
-            problems.append((f'capture:{rel}', 'missing'))
-        elif _sha256(dst) != _sha256(os.path.join(HERE, canonical)):
-            problems.append((f'capture:{rel}', 'differs'))
+    for label, root, files in VENDORS:
+        if not os.path.isdir(root):
+            continue
+        for canonical, rel in files:
+            dst = os.path.join(root, rel)
+            if not os.path.exists(dst):
+                problems.append((f'{label}:{rel}', 'missing'))
+            elif _sha256(dst) != _sha256(os.path.join(HERE, canonical)):
+                problems.append((f'{label}:{rel}', 'differs'))
     return problems
 
 
 def sync():
-    """The capture app's two files. Skipped when it isn't on this machine."""
-    if not os.path.isdir(CAPTURE):
-        print(f'  (capture app not found at {CAPTURE} — skipped)')
-        return
-    print(f'syncing into {CAPTURE}')
-    for canonical, rel in CAPTURE_FILES:
-        dst = os.path.join(CAPTURE, rel)
-        os.makedirs(os.path.dirname(dst), exist_ok=True)
-        shutil.copyfile(os.path.join(HERE, canonical), dst)
-        print(f'  {rel}')
+    """Copy every vendored file out. Vendors not on this machine are skipped."""
+    for label, root, files in VENDORS:
+        if not os.path.isdir(root):
+            print(f'  ({label} not found at {root} — skipped)')
+            continue
+        print(f'syncing into {root}')
+        for canonical, rel in files:
+            dst = os.path.join(root, rel)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copyfile(os.path.join(HERE, canonical), dst)
+            print(f'  {rel}')
 
 
 def main():

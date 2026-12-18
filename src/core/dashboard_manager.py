@@ -14,33 +14,120 @@ car class (manual override).
 import logging
 import math
 import os
+import time
 import pygame
 
 from dashboard.config_dashboard import ConfigDashboard, find_config
 from dashboard.text_dashboard import TextDashboard
-from core.telemetry_model import TelemetryData
+from core.telemetry_model import TelemetryData, shown_lap
 from core.session_history import SessionHistory
+from core.pit_approach import PitApproach, PIT_NONE
 
 log = logging.getLogger("dashboard")
 
 _CONFIGS_DIR = os.path.join(os.path.dirname(__file__), '..', 'dashboard', 'configs')
 
+# Layouts for when the steering-wheel rim display is live. Same file names as
+# the normal set — a subdirectory rather than a `_rim` suffix, because a
+# multi-token suffix already means "a different car class" to
+# _configs_for_class (formula1_2026_race is not a formula1 view).
+_RIM_DIR = os.path.join(_CONFIGS_DIR, 'rim')
+
 # How many pixels of horizontal travel counts as a swipe
 _SWIPE_THRESHOLD = 60
 
+# How long the rim must have been continuously live before the Pi hands
+# speed/gear/revs/pedals over to it. One-directional, like App._rim_status:
+# a rim that drops gives the full layout back on the very next frame, because
+# that gap is the driver with no speedometer anywhere. The engage delay only
+# stops a board that browns out and re-enumerates from flapping the screen.
+_RIM_ENGAGE_S = 3.0
 
-def _config_path(name: str) -> str | None:
-    path = os.path.join(_CONFIGS_DIR, f"{name}.json")
+
+def _config_path(name: str, base: str = None) -> str | None:
+    path = os.path.join(base or _CONFIGS_DIR, f"{name}.json")
     return path if os.path.isfile(path) else None
 
 
-def _resolve_config(car_class: str, session_type: str) -> str | None:
-    """Return the config file path for the given car/session, or None."""
+# Car classes that have no layouts of their own and borrow another class's.
+#
+# A class exists to separate *data* — its own racing line, its own gears, its
+# own records, its own name in the history — and that is a finer distinction
+# than the dashboard needs: an F1 2017 car and an F1 2025 car read the same
+# instruments in the same places. Mapping the class here is the alternative to
+# copying six large JSON files per class, which would then quietly rot every
+# time the F1 layouts are improved. A class with its OWN config always wins:
+# the alias is only consulted when nothing matches directly.
+_LAYOUT_ALIAS = {
+    "formula1_2017":   "formula1",
+    "formula1_classic": "formula1",
+    # Forza Motorsport race classes (telemetry/forza_classes.py) that have no
+    # layouts of their own read Forza's. GT3, GT4 and GTE have the GT set.
+    "prototype": "fm",
+    "touring":   "fm",
+    "supercars": "fm",
+    "trans_am":  "fm",
+    "nascar":    "fm",
+    "indycar":   "fm",
+}
+
+
+# Nearest session first: a lap session borrows another lap session's layout
+# (lap times and sectors) before a race one (gaps and position).
+_SESSION_FALLBACK = {
+    "hotlap":     ("practice", "qualifying", "race"),
+    "qualifying": ("practice", "hotlap", "race"),
+    "practice":   ("hotlap", "qualifying", "race"),
+    "race":       ("practice", "qualifying", "hotlap"),
+}
+
+
+def _resolve_config(car_class: str, session_type: str,
+                    rim: bool = False, picks: dict = None) -> str | None:
+    """Return the config file path for the given car/session, or None.
+
+    `picks` is the driver's per-class choices (config.json `dashboards`, see
+    core.dashboard_prefs): a **theme** and a race view. The theme's layout
+    for the session is tried before the automatic candidates of the same set,
+    and a stale choice falls through rather than failing. Theme's rim layout
+    → rim set → theme's layout → normal set: a class with a rim set never
+    lands on a normal layout while the rim is live, and one without keeps
+    its theme.
+
+    With `rim`, the rim set is tried first with the same candidate order; a
+    class with no rim layouts keeps its normal one. `default.json` is never
+    taken from the rim set — a generic rim layout would drop readouts a
+    class-specific screen carries.
+    """
     candidates = [
         f"{car_class}_{session_type}",
         f"{car_class}_default",
-        "default",
     ]
+    alias = _LAYOUT_ALIAS.get(car_class)
+    if alias:
+        candidates += [f"{alias}_{session_type}", f"{alias}_default"]
+    # A class with layouts, just not one for this session, borrows its
+    # nearest session's rather than holding the waiting screen over a live
+    # feed. Forza Motorsport ships race + practice only; once the driver could
+    # pick HOTLAP (v0.146.0) that session resolved nothing and the screen sat
+    # on "Waiting for telemetry" while the rim drew the car.
+    for sibling in _SESSION_FALLBACK.get(session_type, ()):
+        candidates.append(f"{car_class}_{sibling}")
+        if alias:
+            candidates.append(f"{alias}_{sibling}")
+    from core.dashboard_prefs import theme_path
+    if rim:
+        path = theme_path(picks or {}, car_class, session_type, rim=True)
+        if path:
+            return path
+        for name in candidates:
+            path = _config_path(name, _RIM_DIR)
+            if path:
+                return path
+    path = theme_path(picks or {}, car_class, session_type)
+    if path:
+        return path
+    candidates.append("default")
     for name in candidates:
         path = _config_path(name)
         if path:
@@ -94,7 +181,29 @@ def _draw_wait_dots(surface: pygame.Surface, cx: int, cy: int,
         pygame.draw.circle(surface, colour, (cx + (i - 1) * 26, cy), 5)
 
 
-def _configs_for_class(car_class: str) -> list[str]:
+def _build_pit_detector(game: str, track: str, car_class: str) -> PitApproach:
+    """A pit detector for this circuit + class, map-less when none is recorded.
+
+    Map-less still works from the game's own `in_pits` / limiter signals; the
+    map only adds the warning before the pit entry line.
+    """
+    if not game or not track:
+        return PitApproach()
+    try:
+        from dashboard.widgets.track_map import load_map
+        from sessionlog import trackmap
+        tmap = load_map(game, track)
+        if not tmap:
+            return PitApproach()
+        line = trackmap.resolve_line(tmap, game, car_class).get("racing_line")
+        return PitApproach(tmap.get("pit_lane"), line)
+    except Exception:
+        log.exception("pit detector: could not load the map for %s/%s",
+                      game, track)
+        return PitApproach()
+
+
+def _configs_for_class(car_class: str, rim: bool = False) -> list[str]:
     """Config paths belonging to `car_class` — the swipe cycle.
 
     Includes both the session configs (`gt3_race`) and **alternate views**
@@ -107,16 +216,35 @@ def _configs_for_class(car_class: str) -> list[str]:
     multi-token suffix (`2026_race`), where a session or view name is a single
     token, so that is the discriminator. No registry to keep in step: adding a
     new view is just a new file.
+
+    With `rim`, the cycle is the class's rim set — swiping while the rim is
+    live should not land on a layout that repeats what the wheel shows — or
+    the normal set when the class has no rim layouts.
     """
-    if not os.path.isdir(_CONFIGS_DIR):
+    if rim:
+        return (_scan_class(car_class, _RIM_DIR)
+                or _scan_class(car_class, _CONFIGS_DIR))
+    return _scan_class(car_class, _CONFIGS_DIR)
+
+
+def _scan_class(car_class: str, base: str) -> list[str]:
+    """Configs in `base` belonging to `car_class` (see _configs_for_class)."""
+    if not os.path.isdir(base):
         return []
     prefix = f"{car_class}_"
     results = []
-    for fname in sorted(os.listdir(_CONFIGS_DIR)):
+    for fname in sorted(os.listdir(base)):
         if fname.endswith(".json") and fname.startswith(prefix):
             suffix = fname[len(prefix):-5]  # strip prefix and ".json"
             if suffix in _SESSION_SUFFIXES or "_" not in suffix:
-                results.append(os.path.join(_CONFIGS_DIR, fname))
+                results.append(os.path.join(base, fname))
+    # A class that borrows its layouts swipes through the lender's set too,
+    # otherwise the alternate views (overview, spotter) would be unreachable
+    # for it even though _resolve_config happily hands it the race layout.
+    if not results:
+        alias = _LAYOUT_ALIAS.get(car_class)
+        if alias:
+            return _scan_class(alias, base)
     return results
 
 
@@ -128,7 +256,8 @@ class DashboardManager:
 
     def __init__(self, width: int, height: int, force_config: str = None,
                  game_label: str = "", game_color: tuple = None,
-                 telemetry_port: int = None):
+                 telemetry_port: int = None, show_shift_lights: bool = True,
+                 layout_picks: dict = None):
         self._width = width
         self._height = height
         self._force_config = force_config  # None = auto-manage
@@ -142,6 +271,19 @@ class DashboardManager:
         self._current_car_class = None
         self._current_session_type = None
         self._current_path = None
+
+        # The driver's per-class layout choices (DASHBOARDS screen).
+        self._picks = layout_picks or {}
+
+        # Widget types the driver has switched off for every layout.
+        self._hide_types = (frozenset() if show_shift_lights
+                            else frozenset({"ShiftLightsWidget"}))
+
+        # Rim layouts: `_rim_layouts` is the effective state the configs are
+        # resolved against; `_rim_live_since` is when the link last came up
+        # (None while it is down) — see set_rim_active.
+        self._rim_layouts: bool = False
+        self._rim_live_since: float | None = None
 
         # Manual cycling state
         self._cycle_paths: list[str] = []
@@ -165,8 +307,17 @@ class DashboardManager:
         self._total_cars: int = 0
         self._flag: str = ""
         self._safety_car: str = ""
+        self._sc_delta = None
+        self._sc_phase = ""
+        self._sc_cells: list = []
+        self._sc_gear = "N"
         from dashboard.widgets.flag import FlagAlert
         self._flag_alert = FlagAlert()
+        # The flag the alert settled on last frame, kept so the rim can show
+        # the same one. Read rather than recomputed: FlagAlert.update() has
+        # side effects — it owns the "green is waved, not held" timer — so a
+        # second caller would give the two displays different answers.
+        self._flag_now = ""
         self._results_font = None
         self._results_fonts = None
 
@@ -176,6 +327,24 @@ class DashboardManager:
         self._error_font = None
 
         self._session = SessionHistory()
+
+        # Pit-entry readout. The detector is rebuilt when the circuit or car
+        # class changes (the racing line it measures against is per class);
+        # the snapshot fields are what the overlay draws.
+        self._pit_key = None
+        self._pit = PitApproach()
+        self._pit_phase = PIT_NONE
+        self._pit_speed = 0.0
+        self._pit_gear = "N"
+        self._pit_limit = 0.0
+        self._pit_limiter = False
+        self._pit_data = None       # the frame, for the board readout's header
+        # A setting changed from the wheel, shown big on the tile boards for
+        # a moment (setting_change). Baselines restart with the session.
+        from dashboard.widgets.setting_change import SettingWatch
+        self._setting_watch = SettingWatch()
+        self._setting_change = None
+        self._show_shift_lights = show_shift_lights
 
         if force_config:
             self._load_path(force_config)
@@ -193,15 +362,96 @@ class DashboardManager:
         self._total_cars = int(data.total_cars)
         self._flag = data.flag
         self._safety_car = data.safety_car
+        self._sc_delta = data.safety_car_delta
+        self._sc_phase = data.safety_car_phase
+        if data.safety_car in ("sc", "vsc"):
+            from dashboard.widgets.sc_overlay import race_cells
+            self._sc_gear = data.gear
+            self._sc_cells = race_cells(
+                data.position, data.total_cars, shown_lap(data),
+                data.total_laps, data.gap_ahead, data.speed)
         self._session.update(data)
+        self._update_pit(data)
         # A forced config pins the dashboard for the whole run — without this
         # the first frame's car_class/session_type resolves a config and
         # replaces it, so forcing an *alternate* view for a class (one that
         # auto-resolution never picks, e.g. gt3_endurance) silently failed.
         if not self._manual_override and not self._force_config:
             self._auto_switch(data)
+        # After the switch, so a new session's first values are a baseline
+        # rather than a "change" from the last session's.
+        self._setting_change = self._setting_watch.update(
+            data, pygame.time.get_ticks())
         if self._current_dashboard:
             self._current_dashboard.update(data)
+
+    def set_rim_active(self, live: bool, now: float = None) -> None:
+        """Tell the manager whether the rim display is live this frame.
+
+        Engages the rim layouts only after the link has been up for
+        `_RIM_ENGAGE_S`; drops them the instant it goes down. On a change the
+        layout is re-resolved for the current class and session — without
+        resetting SessionHistory, since it is the same session on a different
+        screen — and any swipe override is dropped, as it pointed into the
+        other set.
+        """
+        now = time.monotonic() if now is None else now
+        if not live:
+            self._rim_live_since = None
+            want = False
+        else:
+            if self._rim_live_since is None:
+                self._rim_live_since = now
+            want = (self._rim_layouts
+                    or now - self._rim_live_since >= _RIM_ENGAGE_S)
+        if want == self._rim_layouts:
+            return
+        self._rim_layouts = want
+        log.info("Rim display %s — %s layouts", "live" if want else "gone",
+                 "rim" if want else "full")
+        if self._force_config or self._current_car_class is None:
+            return
+        self._manual_override = False
+        self._select_layout(self._current_car_class,
+                            self._current_session_type)
+
+    @property
+    def rim_layouts(self) -> bool:
+        """Whether the rim layouts are in effect (after the engage dwell)."""
+        return self._rim_layouts
+
+    @property
+    def active_flag(self) -> str:
+        """The flag being shown this frame, or "" — what the rim mirrors.
+
+        Settled by `render()`, not recomputed on demand: `FlagAlert.update`
+        is a state machine that owns the "green is waved, not held" timer,
+        so asking it twice a frame would give the two displays different
+        answers and halve the green hold.
+        """
+        return self._flag_now
+
+    @property
+    def pit_phase(self) -> int:
+        """`core.pit_approach` phase this frame — what the rim mirrors."""
+        return self._pit_phase
+
+    @property
+    def pit_speed_limit(self) -> float:
+        """The circuit's pit limit in km/h, 0.0 when the game does not say."""
+        return self._pit_limit
+
+    def _update_pit(self, data: TelemetryData) -> None:
+        key = (data.game, data.track, data.car_class)
+        if key != self._pit_key:
+            self._pit_key = key
+            self._pit = _build_pit_detector(*key)
+        self._pit_phase = self._pit.update(data)
+        self._pit_speed = float(data.speed or 0.0)
+        self._pit_gear = data.gear
+        self._pit_limit = float(getattr(data, "pit_speed_limit", 0.0) or 0.0)
+        self._pit_limiter = bool(data.pit_limiter)
+        self._pit_data = data
 
     @property
     def session(self) -> SessionHistory:
@@ -215,6 +465,14 @@ class DashboardManager:
         """Race-end state — None | "pending" | "saved". App watches this to
         hand over to the session summary the moment the result is final."""
         return self._results_state
+
+    @property
+    def sc_takeover(self) -> bool:
+        """Whether the SC/VSC readout owns the screen this frame."""
+        return (self._safety_car in ("sc", "vsc")
+                and self._sc_phase != "formation"
+                and self._pit_phase == PIT_NONE
+                and not self._paused)
 
     def render(self, surface: pygame.Surface) -> None:
         # Waiting for the classification is a *hold*, not a caveat on a live
@@ -232,6 +490,48 @@ class DashboardManager:
         else:
             self._render_waiting(surface)
 
+        # Pit entry: speed against the limit replaces the dashboard from the
+        # moment the car commits to the slip road — the braking zone before
+        # the line, where the game's own pit flag has not been raised yet.
+        # Under the flag edge, so a flag shown in the pit lane still frames it.
+        if self._pit_phase != PIT_NONE and not self._paused:
+            # A tile board (GT, F1/F2) gets the same readout in its own look,
+            # so the pit lane does not swap the board for another family.
+            if getattr(self._current_dashboard, 'skin', None) == 'gt':
+                from dashboard.widgets.board_pit import draw_board_pit_overlay
+                draw_board_pit_overlay(surface, self._pit_phase, self._pit_speed,
+                                       self._pit_gear, self._pit_limit,
+                                       self._pit_limiter, pygame.time.get_ticks(),
+                                       data=self._pit_data)
+            else:
+                from dashboard.widgets.pit_overlay import draw_pit_overlay
+                draw_pit_overlay(surface, self._pit_phase, self._pit_speed,
+                                 self._pit_gear, self._pit_limit,
+                                 self._pit_limiter, pygame.time.get_ticks())
+
+        # Safety car / VSC: nobody is racing, so the delta that can earn a
+        # penalty replaces the dashboard (see sc_overlay). The pit readout
+        # wins — in the lane the limit is the more urgent number.
+        sc_takeover = self.sc_takeover
+        if sc_takeover:
+            from dashboard.widgets.sc_overlay import draw_sc_overlay
+            # Gear only while the rim is not showing it — the same switch
+            # that hands speed and gear to the wheel on the rim layouts.
+            draw_sc_overlay(surface, self._safety_car, self._sc_delta,
+                            self._sc_phase, self._sc_cells,
+                            pygame.time.get_ticks(),
+                            gear=None if self._rim_layouts else self._sc_gear)
+
+        # A setting just changed from the wheel: the tile boards bring it up
+        # big over the left and centre columns, as a real F1 dash does — the
+        # header (flags), tyres and battery stay in view. Any takeover wins.
+        if (self._setting_change is not None and not sc_takeover
+                and self._pit_phase == PIT_NONE and not self._paused
+                and getattr(self._current_dashboard, 'skin', None) == 'gt'):
+            from dashboard.widgets.setting_change import draw_setting_change
+            draw_setting_change(surface, self._setting_change,
+                                self._setting_change_rect())
+
         # Flags ring the whole screen rather than sitting in a corner chip —
         # drawn here, over the finished dashboard, so every layout and every
         # game gets it without a widget in its config. The raw fields go
@@ -239,10 +539,14 @@ class DashboardManager:
         # (waved on the way out of a restriction) rather than a permanent ring.
         from dashboard.widgets.flag import draw_flag_edge
         ticks = pygame.time.get_ticks()
-        draw_flag_edge(surface,
-                       self._flag_alert.update(self._flag, self._safety_car,
-                                               ticks),
-                       ticks_ms=ticks)
+        self._flag_now = self._flag_alert.update(self._flag, self._safety_car,
+                                                 ticks)
+        # A layout that announces flags in its own header (the GT boards)
+        # keeps the frame but not the bottom banner — the word would be said
+        # twice, and the bottom row is still wanted there.
+        own_banner = getattr(self._current_dashboard, 'own_flag_banner', False)
+        draw_flag_edge(surface, self._flag_now, ticks_ms=ticks,
+                       banner=not (sc_takeover or own_banner))
 
         if self._load_error:
             self._render_error_banner(surface)
@@ -250,6 +554,20 @@ class DashboardManager:
             self._render_results_banner(surface)
         if self._paused:
             self._render_pause_overlay(surface)
+
+    def _setting_change_rect(self) -> pygame.Rect:
+        """The left and centre columns of the tile board on screen — exactly
+        the tiles the setting readout covers, so none peeks out round it."""
+        cols = [w for w in getattr(self._current_dashboard, '_widgets', ())
+                if w.x < 520 and 40 <= w.y < 330 and w.width < 400]
+        if not cols:
+            top = 80 if self._show_shift_lights else 48
+            return pygame.Rect(8, top, 504, 260)
+        top = min(w.y for w in cols)
+        bottom = max(w.y + w.height for w in cols)
+        left = min(w.x for w in cols)
+        right = max(w.x + w.width for w in cols)
+        return pygame.Rect(left, top, right - left, bottom - top)
 
     def _render_results_wait(self, surface: pygame.Surface) -> None:
         """Full-screen hold between crossing the line and the classification.
@@ -513,21 +831,24 @@ class DashboardManager:
         # Car or session changed — start a fresh session and drop any manual override.
         self._manual_override = False
         self._session.reset()
+        self._setting_watch.reset()
+        self._select_layout(data.car_class, data.session_type)
 
-        path = _resolve_config(data.car_class, data.session_type)
+    def _select_layout(self, car_class: str, session_type: str) -> None:
+        """Resolve and load the layout for this class + session (and rim
+        state). Separate from _auto_switch so a rim change can re-pick the
+        layout without restarting the session underneath it."""
+        path = _resolve_config(car_class, session_type, self._rim_layouts,
+                               self._picks)
         if path is None:
             return  # No config yet — keep existing dashboard
 
-        if path == self._current_path:
-            # Same file — just update tracking vars
-            self._current_car_class = data.car_class
-            self._current_session_type = data.session_type
-            return
-
-        self._current_car_class = data.car_class
-        self._current_session_type = data.session_type
-        self._cycle_paths = _configs_for_class(data.car_class)
+        self._current_car_class = car_class
+        self._current_session_type = session_type
+        self._cycle_paths = _configs_for_class(car_class, self._rim_layouts)
         self._cycle_index = self._cycle_paths.index(path) if path in self._cycle_paths else 0
+        if path == self._current_path:
+            return  # Same file — nothing to reload
         self._load_path(path)
 
     def _cycle(self, direction: int) -> None:
@@ -571,4 +892,5 @@ class DashboardManager:
             cls = getattr(mod, class_name)
             return cls(self._width, self._height)
 
-        return ConfigDashboard(path, self._width, self._height)
+        return ConfigDashboard(path, self._width, self._height,
+                               hide_types=self._hide_types)

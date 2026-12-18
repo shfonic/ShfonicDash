@@ -450,7 +450,11 @@ async function req(path, opts) {
     tok ? { Authorization: "Bearer " + tok } : {}, (opts && opts.headers) || {});
   let res;
   try {
-    res = await fetch(path, Object.assign({ signal: ctrl.signal }, opts, { headers }));
+    // no-store: every call here is live data from the Pi. The service worker
+    // already passes Bearer requests through; this keeps the browser's own
+    // HTTP cache out of it too.
+    res = await fetch(path, Object.assign({ signal: ctrl.signal, cache: "no-store" },
+                                          opts, { headers }));
   } catch (e) {
     if (syncCtrl && syncCtrl.signal.aborted) throw new Error("cancelled");
     throw new Error("can't reach the Pi");     // timed out or network error
@@ -571,20 +575,72 @@ async function autoPush() {
   } catch (e) { /* Pi off — stays dirty (dot on Sync) */ }
 }
 
-async function syncFromPi(auto) {
-  if (syncCtrl) return;
-  syncCtrl = new AbortController();
-  const cancel = $("cancelsync");
-  if (!auto && cancel) { cancel.style.display = "block"; cancel.onclick = () => syncCtrl.abort(); }
-  if (!auto) { say("On the radio to the pit wall…"); boot.classList.remove("hide"); }
-  let added = 0, removed = 0, updated = 0;
-  try {
-    await pushDirty();          // push local changes first (last-write-wins)
-    const logsDir = await opfsDir("logs");
-    const tracksDir = await opfsDir("tracks");
-    const haveLogs = new Set(await opfsList(logsDir));
-    const haveTracks = new Set(await opfsList(tracksDir));
+/* ── sync cursor (incremental sync, v0.138.0) ─────────────────────────────
+   Where the last successful sync got to in the Pi's change journal
+   (core/sync_journal.py). Losing it (cleared site data) costs one full
+   comparison, never a missed change — the Pi only trusts a cursor from its
+   own journal epoch. */
 
+function loadSyncCursor() {
+  try {
+    const c = JSON.parse(localStorage.getItem("sync_cursor") || "null");
+    return (c && typeof c.seq === "number" && c.epoch) ? c : null;
+  } catch (e) { return null; }
+}
+function saveSyncCursor(c) {
+  try { localStorage.setItem("sync_cursor", JSON.stringify(c)); } catch (e) {}
+}
+
+// Apply what the Pi says changed since the cursor. Same guards as the full
+// comparison: a session with an unpushed local note is never overwritten,
+// a locally-imported session is never deleted, dotfile sidecars are left
+// alone, and a track with an unpushed edit is not clobbered. A session is
+// only ever deleted here because the Pi recorded deleting it.
+async function applyChanges(ch, logsDir, tracksDir, haveTracks) {
+  let added = 0, removed = 0, updated = 0;
+  const dirtySessions = new Set(dirtyKeys()
+    .filter((k) => k.startsWith("session:")).map((k) => k.slice(8)));
+  const stillDirty = new Set(dirtyKeys()
+    .filter((k) => k.startsWith("track:")).map((k) => k.slice(6)));
+  const local = localImportSet();
+  const haveLogs = new Set(await opfsList(logsDir));
+  for (const c of (ch.sessions || [])) {
+    const f = c.filename;
+    if (!f || f.startsWith(".") || dirtySessions.has(f)) continue;
+    if (c.op === "delete") {
+      if (!haveLogs.has(f) || local.has(f)) continue;
+      await opfsDelete(logsDir, f);
+      try { pyodide.FS.unlink(`${LOGS}/${f}`); } catch (e) {}
+      removed++;
+      continue;
+    }
+    const have = haveLogs.has(f);
+    // Often our own push coming back (a note edited here): same content,
+    // nothing to fetch. One file hashed, not the archive.
+    if (have && c.hash && (await opfsHash(logsDir, f)) === c.hash) continue;
+    const csv = await (await pull("/" + f)).text();
+    await opfsWrite(logsDir, f, csv);
+    pyodide.FS.writeFile(`${LOGS}/${f}`, csv);
+    if (have) updated++; else added++;
+  }
+  // Tracks: the full comparison never deletes a local track, so neither
+  // does this — a map is worth keeping even if the Pi let go of it.
+  for (const c of (ch.tracks || [])) {
+    const f = c.filename;
+    if (!f || c.op !== "put" || stillDirty.has(f)) continue;
+    const j = await (await pull("/tracks/" + f)).text();
+    await opfsWrite(tracksDir, f, j);
+    pyodide.FS.writeFile(`${TRACKS}/${f}`, j);
+    if (!haveTracks.has(f)) added++;
+  }
+  return { added, removed, updated };
+}
+
+// The full comparison — every sync before v0.138.0, unchanged. Used for the
+// first sync on a device, against an older Pi, and whenever the Pi's journal
+// says the cursor can't be trusted.
+async function fullCompare(logsDir, tracksDir, haveLogs, haveTracks) {
+  let added = 0, removed = 0, updated = 0;
     // ?all=1 → the whole archive, not just the Pi's share-window.
     const dirtySessions = new Set(dirtyKeys()
       .filter((k) => k.startsWith("session:")).map((k) => k.slice(8)));
@@ -645,6 +701,74 @@ async function syncFromPi(auto) {
       pyodide.FS.writeFile(`${TRACKS}/${t.filename}`, j);
       if (!haveTracks.has(t.filename)) added++;   // count only genuinely new tracks
     }
+
+  return { added, removed, updated };
+}
+
+async function syncFromPi(auto) {
+  if (syncCtrl) return;
+  syncCtrl = new AbortController();
+  const cancel = $("cancelsync");
+  if (!auto && cancel) { cancel.style.display = "block"; cancel.onclick = () => syncCtrl.abort(); }
+  if (!auto) { say("On the radio to the pit wall…"); boot.classList.remove("hide"); }
+  let added = 0, removed = 0, updated = 0;
+  try {
+    await pushDirty();          // push local changes first (last-write-wins)
+    const logsDir = await opfsDir("logs");
+    const tracksDir = await opfsDir("tracks");
+    const haveLogs = new Set(await opfsList(logsDir));
+    const haveTracks = new Set(await opfsList(tracksDir));
+
+    // Incremental sync (v0.138.0). Ask the Pi what changed since the last
+    // cursor; only when it cannot say — an older Pi with no /changes.json,
+    // no cursor yet, or a journal that was recreated (`reset`) — fall back to
+    // the full comparison below, which is exactly what every sync did before.
+    // The cursor is fetched BEFORE the full comparison, so anything that
+    // changes on the Pi while it runs carries a later number and is picked
+    // up next time rather than lost.
+    const cursor = loadSyncCursor();
+    let ch = null;
+    try {
+      // A longer timeout than other calls: the very first request after an
+      // upgrade hashes the whole archive once to fill the journal.
+      ch = await (await req("/changes.json?since=" + (cursor ? cursor.seq : 0)
+        + "&epoch=" + encodeURIComponent(cursor ? cursor.epoch : ""),
+        { timeout: 60000 })).json();
+    } catch (e) {
+      if (e.message === "cancelled") throw e;
+      ch = null;                       // older Pi: full comparison
+    }
+    const n = (ch && !ch.reset && cursor)
+      ? await applyChanges(ch, logsDir, tracksDir, haveTracks)
+      : await fullCompare(logsDir, tracksDir, haveLogs, haveTracks);
+    added += n.added; removed += n.removed; updated += n.updated;
+    // Saved only once everything above has landed: a sync that fails half
+    // way keeps its old cursor and simply replays — every step is idempotent.
+    if (ch && ch.epoch) saveSyncCursor({ epoch: ch.epoch, seq: ch.seq });
+
+    // Wheel crib sheet — the driver's half (flag, slots, starred games,
+    // overrides). The
+    // manufacturer's table is bundled with the app, so only this travels. It
+    // lands in the device's own config, which is what render_wheel reads, so
+    // the sheet then works with the Dash switched off like everything else.
+    try {
+      const wheel = await (await pull("/wheel.json")).text();
+      pyodide.globals.set("wheel_json", wheel);
+      await pyodide.runPythonAsync(`
+import json
+from core import config_store
+_w = json.loads(wheel_json)
+_cfg = config_store.load()
+_cfg["show_wheel_settings"] = bool(_w.get("enabled"))
+_cfg["wheel"] = _w.get("wheel") or {}
+config_store.save(_cfg)
+`);
+      if (opfsOK) {
+        const cfg = pyodide.FS.readFile(`${BUNDLE}/config.json`, { encoding: "utf8" });
+        const root = await navigator.storage.getDirectory();
+        await opfsWrite(root, "config.json", cfg);
+      }
+    } catch (e) { /* older Dash, or off — leave the local sheet as it is */ }
 
     // Driver profile (name / helmet / experience / discipline / goal).
     try {

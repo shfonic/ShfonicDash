@@ -38,8 +38,10 @@ Packet IDs used here:
 """
 
 import logging
+import math
 import struct
 import threading
+import time
 
 from telemetry.base import TelemetrySource
 from telemetry.lap_delta import LapDeltaTracker, interpolate_profile
@@ -59,9 +61,11 @@ _PKT_SESSION     = 1
 _PKT_LAP         = 2
 _PKT_EVENT       = 3    # incident events — collisions, penalties, overtakes
 _PKT_PARTICIPANT = 4
+_PKT_SETUPS      = 5    # Car Setups — the player's on-throttle diff
 _PKT_TELEMETRY   = 6
 _PKT_STATUS      = 7
 _PKT_FINAL       = 8    # Final Classification — sent once at session end
+_PKT_DAMAGE      = 10   # Car Damage — tyre wear, wings, floor, gearbox, engine
 _PKT_TELEMETRY2  = 16   # F1 2026 DLC — Active Aero + Boost (MOR)
 
 # ── Motion packet (id 0) ──────────────────────────────────────────────────────
@@ -195,6 +199,8 @@ _SESSION_SUBTYPE_MAP = {
 #   "OVTK": uint8 overtakingVehicleIdx, uint8 beingOvertakenVehicleIdx
 #   "PENA": uint8 penaltyType, infringementType, vehicleIdx, otherVehicleIdx,
 #           time, lapNum, placesGained
+#   "SCAR": uint8 safetyCarType, uint8 eventType (F1 24+; see
+#           _parse_safety_car_event)
 _EVT_CODE_OFFSET    = _HEADER_SIZE
 _EVT_PAYLOAD_OFFSET = _HEADER_SIZE + 4
 
@@ -356,6 +362,43 @@ _TEAM_ID_MAP = {
     486: "Cadillac",
 }
 
+# Team colour by team name — the fallback for cars whose livery colours the
+# game did not send. Only the 57-byte participants layout (F1 25 v3) carries
+# livery colours; the 60-byte layouts (F1 24, F1 25 My Career, the 2026
+# Season Pack) carry only a team id, and before this every car in them drew
+# in the same fallback white on the garage map and the timing tables.
+#
+# Keyed by NAME, so the 2024/2025/2026 id blocks for one team share a colour
+# and a new id only needs a line in _TEAM_ID_MAP. F1 values are the
+# broadcast team colours; Audi and Cadillac (new for 2026) and the F2 teams
+# are display choices picked to be told apart, not official values.
+_TEAM_COLOURS = {
+    "Mercedes":        (39, 244, 210),
+    "Ferrari":         (232, 0, 32),
+    "Red Bull Racing": (54, 113, 198),
+    "Williams":        (100, 196, 255),
+    "Aston Martin":    (34, 153, 113),
+    "Alpine":          (255, 135, 188),
+    "Racing Bulls":    (102, 146, 255),
+    "Haas":            (182, 186, 189),
+    "McLaren":         (255, 128, 0),
+    "Sauber":          (82, 226, 82),
+    "Audi":            (190, 30, 45),
+    "Cadillac":        (198, 170, 110),   # not Haas grey: the two must differ on a dot
+    # F2
+    "ART Grand Prix":        (220, 220, 220),
+    "Campos":                (255, 170, 40),
+    "Rodin Motorsport":      (0, 150, 110),
+    "AIX Racing":            (170, 90, 255),
+    "DAMS":                  (40, 110, 230),
+    "Hitech":                (150, 160, 175),
+    "MP Motorsport":         (255, 110, 30),
+    "Prema":                 (220, 30, 40),
+    "Trident":               (30, 60, 170),
+    "Van Amersfoort Racing": (30, 190, 220),
+    "Invicta":               (230, 200, 40),
+}
+
 # ── Tyre compound mapping ────────────────────────────────────────────────────
 _VISUAL_TYRE = {
     16: "Soft", 17: "Medium", 18: "Hard",
@@ -412,9 +455,23 @@ _T_BRAKE     = 10  # float
 _T_GEAR      = 15  # int8
 _T_RPM       = 16  # uint16
 _T_DRS       = 18  # uint8 (0=off, 1=on)
+_T_BRAKE_TEMP      = 22  # uint16[4] RL,RR,FL,FR °C
 _T_TYRE_SURF_TEMP  = 30  # uint8[4] RL,RR,FL,FR  (unchanged from F1 2024)
 _T_TYRE_INNER_TEMP = 34  # uint8[4] RL,RR,FL,FR  core temp — what the HUD shows
+_T_ENGINE_TEMP     = 38  # uint16 °C
 _T_TYRE_PRESSURE   = 40  # float[4]              (unchanged from F1 2024)
+
+
+def _front_first(wheels) -> tuple:
+    """EA's wheel order (RL, RR, FL, FR — every wheel array in every packet)
+    to the model's (FL, FR, RL, RR).
+
+    Copying the arrays straight across put the fronts' readings on the rear
+    wheels — the two pairs run close enough in temperature that it read as
+    plausible for a long time. F1 2017's legacy parser always reordered.
+    """
+    rl, rr, fl, fr = wheels
+    return (fl, fr, rl, rr)
 
 # ── Lap data packet ──────────────────────────────────────────────────────────
 # Struct per car (57 bytes):
@@ -455,6 +512,7 @@ _L_S2_MIN           = 13  # uint8
 _L_DELTA_AHEAD_MS   = 14  # uint16 — gap to car in front (ms part)
 _L_DELTA_AHEAD_MIN  = 16  # uint8  — gap to car in front (minutes)
 _L_LAP_DISTANCE     = 20  # float32 (metres around current lap)
+_L_SC_DELTA         = 28  # float32 seconds to the SC/VSC delta (+ = within it)
 _L_CAR_POS          = 32
 _L_LAP_NUM          = 33
 _L_PIT_STATUS       = 34  # uint8 (0=none, 1=pitting, 2=in pits)
@@ -464,6 +522,8 @@ _L_INVALID          = 37
 _L_CORNER_CUT_WARN  = 40  # uint8 cumulative cornerCuttingWarnings
 _L_DRIVER_STATUS    = 44  # uint8 (0=garage, 1=flying lap, 2=in lap,
                           #        3=out lap, 4=on track)
+_L_PIT_LANE_ACTIVE  = 46  # uint8  — pit-lane timer running
+_L_PIT_LANE_MS      = 47  # uint16 — time in the pit lane so far, ms
 _L_RESULT_STATUS    = 45  # uint8 (2=active, 3=finished, 4=DNF, 5=DSQ,
                           #        6=not classified, 7=retired)
 
@@ -503,6 +563,8 @@ _STS_CAR_SIZE_2026 = 59
 
 _S_TC            = 0
 _S_ABS           = 1
+_S_FUEL_MIX      = 2   # uint8 0=lean 1=standard 2=rich 3=max
+_S_BRAKE_BIAS    = 3   # uint8 % front
 _S_PIT_LIMITER   = 4   # uint8
 _S_FIA_FLAGS     = 28  # int8 vehicleFiaFlags: -1=invalid,0=none,1=green,2=blue,3=yellow,4=red
 _S_FUEL_TANK     = 5   # float
@@ -511,6 +573,7 @@ _S_FUEL_LAPS     = 13  # float
 _S_MAX_RPM       = 17  # uint16
 _S_DRS_ALLOWED   = 22  # uint8
 _S_VISUAL_TYRE   = 26  # uint8
+_S_TYRE_AGE      = 27  # uint8 laps on this set
 _S_ERS_ENERGY    = 37  # float (joules)
 _S_ERS_MODE      = 41  # uint8
 _S_ERS_HARV_MGUK = 42  # float
@@ -518,6 +581,56 @@ _S_ERS_DEPLOYED_2025 = 50  # float
 _S_ERS_DEPLOYED_2026 = 54  # float (shifted by the new ersHarvestLimitPerLap field)
 
 _ERS_MAX_JOULES = 4_000_000.0  # 4 MJ store
+
+# ── Car setups packet (id 5) ─────────────────────────────────────────────────
+# Per car struct (50 bytes, F1 23/24/25): frontWing u8, rearWing u8,
+# onThrottle u8 (offset 2), offThrottle u8, … Only the on-throttle diff is
+# read — the one setting a driver changes from the wheel mid-race. F1 24+
+# append one float (nextFrontWingValue) after the 22 cars. The stride is told
+# apart by packet length, like Car Damage; an unknown length is skipped.
+_SETUP_CAR_SIZE = 50
+_SETUP_ON_THROTTLE = 2
+_SETUP_LENGTHS = {29 + 22 * _SETUP_CAR_SIZE, 29 + 22 * _SETUP_CAR_SIZE + 4}
+
+# ── Car damage packet (id 10) ────────────────────────────────────────────────
+# Per car struct — from F1Game.UDP CarDamageData (the EA-spec source the track
+# and team id fixes used):
+#   float[4] tyresWear  (%)       (offset 0)   RL,RR,FL,FR like every wheel array
+#   uint8[4] tyresDamage          (offset 16)
+#   uint8[4] brakesDamage         (offset 20)
+#   uint8[4] tyreBlisters         (offset 24)  F1 25+ only — absent in F1 24,
+#                                              which shifts everything below by 4
+#   uint8 frontLeftWingDamage     (offset 28)
+#   uint8 frontRightWingDamage    (offset 29)
+#   uint8 rearWingDamage          (offset 30)
+#   uint8 floorDamage             (offset 31)
+#   uint8 diffuserDamage          (offset 32)
+#   uint8 sidepodDamage           (offset 33)
+#   uint8 drsFault                (offset 34)
+#   uint8 ersFault                (offset 35)
+#   uint8 gearBoxDamage           (offset 36)
+#   uint8 engineDamage            (offset 37)
+#   ... engine component wear, blown, seized → 46 bytes (42 in F1 24)
+# The stride is told apart by packet length, never assumed from the format
+# year: the 2026 Season Pack is documented as 24 × 46 (1133 bytes) but has not
+# been checked against a capture, and a length that matches neither layout is
+# logged once and skipped rather than read as plausible-looking damage.
+_DMG_CAR_SIZE = 46
+_DMG_CAR_SIZE_F1_24 = 42
+_DMG_TYRE_WEAR = 0
+_DMG_WING_FL = 28            # 46-byte layout; minus 4 in the 42-byte one
+_DMG_FIELDS = ("wing_fl", "wing_fr", "wing_rear", "floor", "diffuser",
+               "sidepod", "drs_fault", "ers_fault", "gearbox", "engine")
+
+
+def _damage_stride(length: int) -> int:
+    """Per-car size for a damage packet of `length` bytes, or 0 if unknown."""
+    body = length - _HEADER_SIZE
+    for size in (_DMG_CAR_SIZE, _DMG_CAR_SIZE_F1_24):
+        if body in (size * 22, size * 24):
+            return size
+    return 0
+
 
 # ── Session packet offsets (post-header) ─────────────────────────────────────
 # PacketSessionData body (after 29-byte header):
@@ -547,6 +660,8 @@ _SES_SESSION_TYPE = 6    # uint8
 _SES_TRACK_ID     = 7    # int8 (signed; -1 = no track)
 _SES_FORMULA      = 8    # uint8
 _SES_TIME_LEFT    = 9    # uint16 (little-endian seconds remaining)
+_SES_PIT_LIMIT    = 13   # uint8  km/h — read 60 at Silverstone in the 2026-07
+                         # capture, beside a duration of 1800 and paused=0
 _SES_GAME_PAUSED  = 14   # uint8  (1 = paused)
 _SES_SAFETY_CAR   = 124  # uint8
 
@@ -638,6 +753,7 @@ class F12025Telemetry(TelemetrySource):
         self._game_paused:     bool  = False   # tracks Session-packet pause state
         self._delta_print_dist: float = 0.0   # last 500m milestone logged for delta
         self._prev_pit_status:  int  = 0      # previous pit_status for transition detection
+        self._sc_delta_sign = None            # last logged SC-delta sign (None = not under SC)
         self._prev_session_int: int  = -1     # last raw m_sessionType — logged on change
         self._pending_events:   list = []     # incident events since the last read()
         # Multi-car data for qualifying leaderboard (UDP thread only, no lock needed)
@@ -647,9 +763,17 @@ class F12025Telemetry(TelemetrySource):
         self._car_positions:    dict = {}   # car_idx → current qualifying position
         self._car_race_numbers: dict = {}   # car_idx → race number int
         self._car_colours:      dict = {}   # car_idx → (r, g, b) tuple or absent
+        self._car_team_colours: dict = {}   # car_idx → team colour, from the team id
         self._car_lap_numbers:  dict = {}   # car_idx → last seen lap number
         self._car_last_ms:      dict = {}   # car_idx → lastLapTimeMs at last lap increment
         self._car_race_times:   dict = {}   # car_idx → classified race time (incl. penalties)
+        # car_idx → position from the Final Classification packet. Once a car
+        # is classified its place is final: the game goes on sending lap
+        # packets over the results screen, and their live carPosition (no
+        # post-race time penalties, DNFs re-ordered) must not overwrite it.
+        self._car_classified:   dict = {}
+        self._car_driver_status: dict = {}  # car_idx → 0 garage, 1 flying, 2 in, 3 out, 4 on track
+        self._car_lap_invalid:  dict = {}   # car_idx → current lap invalid (bool)
         self._unmapped_team_logged: int = -1  # last unmapped team_id logged (once per id)
 
     # ── TelemetrySource interface ────────────────────────────────────────
@@ -690,9 +814,13 @@ class F12025Telemetry(TelemetrySource):
         self._car_positions.clear()
         self._car_race_numbers.clear()
         self._car_colours.clear()
+        self._car_team_colours.clear()
         self._car_lap_numbers.clear()
         self._car_last_ms.clear()
         self._car_race_times.clear()
+        self._car_classified.clear()
+        self._car_driver_status.clear()
+        self._car_lap_invalid.clear()
         # Reset one-time diagnostic flags so the new session logs fresh
         self._part_logged = False
         self._part_warned = False
@@ -710,6 +838,9 @@ class F12025Telemetry(TelemetrySource):
         self._prev_pit_status   = 0
 
     def _on_packet(self, data: bytes):
+        # Stamped before any filtering: a packet we do not parse still proves
+        # the game is sending, which is all last_packet_time answers.
+        self._last_packet = time.monotonic()
         if len(data) < _HEADER_SIZE:
             return
         pkt_id = data[6]
@@ -750,6 +881,8 @@ class F12025Telemetry(TelemetrySource):
             elif pkt_id == _PKT_TELEMETRY2:   self._parse_telemetry2(data, player_idx)
             elif pkt_id == _PKT_PARTICIPANT:  self._parse_participants(data)
             elif pkt_id == _PKT_FINAL:        self._parse_final_classification(data)
+            elif pkt_id == _PKT_DAMAGE:       self._parse_damage(data, player_idx)
+            elif pkt_id == _PKT_SETUPS:       self._parse_setups(data, player_idx)
         except (struct.error, IndexError):
             pass
         except Exception as exc:
@@ -811,6 +944,8 @@ class F12025Telemetry(TelemetrySource):
         tyre_surf  = struct.unpack_from("<4B", b, _T_TYRE_SURF_TEMP)   # °C outer surface
         tyre_inner = struct.unpack_from("<4B", b, _T_TYRE_INNER_TEMP)  # °C core (HUD value)
         pressures  = struct.unpack_from("<4f", b, _T_TYRE_PRESSURE)
+        brakes     = struct.unpack_from("<4H", b, _T_BRAKE_TEMP)
+        engine_t   = struct.unpack_from("<H", b, _T_ENGINE_TEMP)[0]
 
         gear = _decode_gear(gear_raw)
 
@@ -823,8 +958,10 @@ class F12025Telemetry(TelemetrySource):
             d.gear = gear
             d.rpm = rpm
             d.drs_active = drs_active
-            d.tyre_temp = tuple(float(t) for t in tyre_inner)
-            d.tyre_pressure = tuple(round(p, 2) for p in pressures)
+            d.tyre_temp = _front_first(float(t) for t in tyre_inner)
+            d.tyre_pressure = _front_first(round(p, 2) for p in pressures)
+            d.brake_temp = _front_first(float(t) for t in brakes)
+            d.engine_temp = float(engine_t)
 
     def _parse_lap(self, data: bytes, idx: int):
         if idx >= 24:  # 24-slot My Career grids; bounds check below guards short packets
@@ -843,6 +980,7 @@ class F12025Telemetry(TelemetrySource):
         delta_ahead_ms  = struct.unpack_from("<H", b, _L_DELTA_AHEAD_MS)[0]
         delta_ahead_min = b[_L_DELTA_AHEAD_MIN]
         lap_dist        = struct.unpack_from("<f", b, _L_LAP_DISTANCE)[0]
+        sc_delta        = struct.unpack_from("<f", b, _L_SC_DELTA)[0]
         pos             = b[_L_CAR_POS]
         lap_num         = b[_L_LAP_NUM]
         pit_status      = b[_L_PIT_STATUS]
@@ -851,6 +989,8 @@ class F12025Telemetry(TelemetrySource):
         invalid         = bool(b[_L_INVALID])
         driver_status   = b[_L_DRIVER_STATUS]
         result_status   = b[_L_RESULT_STATUS]
+        lane_ms = (struct.unpack_from("<H", b, _L_PIT_LANE_MS)[0]
+                   if len(b) >= _L_PIT_LANE_MS + 2 and b[_L_PIT_LANE_ACTIVE] else None)
 
         gap_ahead = delta_ahead_min * 60.0 + delta_ahead_ms / 1000.0
 
@@ -979,8 +1119,13 @@ class F12025Telemetry(TelemetrySource):
                 c_delta_ms  = struct.unpack_from("<H", cb, _L_DELTA_AHEAD_MS)[0]
                 c_delta_min = cb[_L_DELTA_AHEAD_MIN]
                 gap_behind  = c_delta_min * 60.0 + c_delta_ms / 1000.0
-            if c_pos > 0:
+            if c_pos > 0 and car_idx not in self._car_classified:
                 self._car_positions[car_idx] = int(c_pos)
+            # What each car is doing right now — the garage view draws the
+            # field from it (flying laps bright, out/in laps dim, garage
+            # hidden) and counts who is on a timed lap.
+            self._car_driver_status[car_idx] = cb[_L_DRIVER_STATUS]
+            self._car_lap_invalid[car_idx] = bool(cb[_L_INVALID])
 
             prev_lap = self._car_lap_numbers.get(car_idx)
             self._car_lap_numbers[car_idx] = c_lap_num
@@ -1053,21 +1198,43 @@ class F12025Telemetry(TelemetrySource):
             d.lap_invalid = invalid
             d.best_lap = best
             d.delta = self._current_delta
-            d.position = int(pos)
+            d.position = self._car_classified.get(idx, int(pos))
             d.gap_ahead = gap_ahead
             d.gap_behind = gap_behind
             d.name_ahead  = self._car_names.get(idx_ahead,  "") if idx_ahead  is not None else ""
             d.name_behind = self._car_names.get(idx_behind, "") if idx_behind is not None else ""
+            d.number_ahead = (self._car_race_numbers.get(idx_ahead, 0)
+                              if idx_ahead is not None else 0)
+            d.number_behind = (self._car_race_numbers.get(idx_behind, 0)
+                               if idx_behind is not None else 0)
             d.lap_number = lap_num_int
             d.lap_distance = lap_dist
+            # Sent on every packet, but only meaningful under SC/VSC; the
+            # dashboard shows it only then. A non-finite float (uninitialised
+            # slot) is treated as unreported rather than drawn as "nan".
+            d.safety_car_delta = (round(sc_delta, 2)
+                                  if math.isfinite(sc_delta) else None)
+            # The sign convention (+ = within the delta) follows the FIA rule
+            # and the in-game HUD but is unverified against a real SC, so log
+            # each sign change under SC: one log line beside the HUD settles it.
+            if d.safety_car and d.safety_car_delta is not None:
+                sign = d.safety_car_delta >= 0
+                if sign != self._sc_delta_sign:
+                    log.info(f"{d.safety_car.upper()} delta {d.safety_car_delta:+.2f}s "
+                             f"(raw {sc_delta!r})")
+                    self._sc_delta_sign = sign
+            else:
+                self._sc_delta_sign = None
             d.in_pits = pit_status != 0
             d.driver_status = int(driver_status)
+            d.pit_lane_time = lane_ms / 1000.0 if lane_ms is not None else 0.0
             d.finish_status = _RESULT_STATUS_MAP.get(result_status, "")
             d.corner_cut_warnings = int(b[_L_CORNER_CUT_WARN])
             d.sector = sector_int
             d.sector1_time = sector1
             d.sector2_time = sector2
             d.participants = parts
+            d.player_idx = idx
             if s1_flag is not None:
                 d.sector1_flag = s1_flag
             if s2_flag is not None:
@@ -1082,6 +1249,9 @@ class F12025Telemetry(TelemetrySource):
         if len(data) < _EVT_PAYLOAD_OFFSET:
             return
         code = data[_EVT_CODE_OFFSET:_EVT_CODE_OFFSET + 4].decode("ascii", "ignore")
+        if code == "SCAR":
+            self._parse_safety_car_event(data)
+            return
         if code not in ("COLL", "OVTK", "PENA"):
             return
         p = _EVT_PAYLOAD_OFFSET
@@ -1126,6 +1296,27 @@ class F12025Telemetry(TelemetrySource):
         log.info(f"Event {ev['type']}: {ev['detail']} (lap {ev['lap_num']}, "
                  f"t={ev['lap_time']:.1f}s, dist={ev['distance']:.0f}m)")
 
+    def _parse_safety_car_event(self, data: bytes) -> None:
+        """"SCAR" event (F1 24+): uint8 safetyCarType (0 none, 1 full,
+        2 virtual, 3 formation lap), uint8 eventType (0 deployed, 1 returning,
+        2 returned, 3 resume race).
+
+        "Returning" is the game's "SC in this lap" / "VSC ending" — the warning
+        that racing is about to restart, which is the one the driver must not
+        miss. Returned and resume race keep it: the session packet's SC status
+        is the authority on whether there is a safety car at all, and clears
+        the phase when it lifts. Mapping resume race to "" would only see the
+        next session packet re-arm it as "deployed".
+        """
+        p = _EVT_PAYLOAD_OFFSET
+        if len(data) < p + 2:
+            return
+        sc_type, event = data[p], data[p + 1]
+        phase = "deployed" if event == 0 else "ending"
+        with self._lock:
+            self._data.safety_car_phase = phase
+        log.info(f"Safety car event: type={sc_type} event={event} → {phase or 'cleared'}")
+
     def _build_participants(self) -> list:
         """Sorted per-car snapshot for dashboards and the session logger."""
         parts: list = []
@@ -1136,7 +1327,13 @@ class F12025Telemetry(TelemetrySource):
                 "best_lap":    self._car_best_laps.get(car_idx, 0.0),
                 "race_number": self._car_race_numbers.get(car_idx, 0),
                 "race_time":   self._car_race_times.get(car_idx, 0.0),
-                "team_colour": self._car_colours.get(car_idx),
+                # The game's own livery colour wins; the team colour is the
+                # fallback for layouts that do not send one.
+                "team_colour": (self._car_colours.get(car_idx)
+                                or self._car_team_colours.get(car_idx)),
+                "idx":         car_idx,
+                "driver_status": self._car_driver_status.get(car_idx, 4),
+                "lap_invalid": self._car_lap_invalid.get(car_idx, False),
             })
         parts.sort(key=lambda p: p["position"])
         return parts
@@ -1168,6 +1365,7 @@ class F12025Telemetry(TelemetrySource):
             # Classification is authoritative — override the live-scan values.
             if position > 0:
                 self._car_positions[car_idx] = int(position)
+                self._car_classified[car_idx] = int(position)
             if 0 < best_ms < 600_000:
                 self._car_best_laps[car_idx] = _ms_to_s(best_ms)
             if status == _FINAL_STATUS_FINISHED and total_s > 0:
@@ -1197,6 +1395,8 @@ class F12025Telemetry(TelemetrySource):
         b = data[car_start:]
         tc = b[_S_TC]
         abs_lvl = b[_S_ABS]
+        fuel_mix = b[_S_FUEL_MIX]
+        brake_bias = b[_S_BRAKE_BIAS]
         pit_limiter = bool(b[_S_PIT_LIMITER])
         fuel = struct.unpack_from("<f", b, _S_FUEL_TANK)[0]
         fuel_cap = struct.unpack_from("<f", b, _S_FUEL_CAP)[0]
@@ -1204,12 +1404,14 @@ class F12025Telemetry(TelemetrySource):
         max_rpm = struct.unpack_from("<H", b, _S_MAX_RPM)[0]
         drs_allowed = bool(b[_S_DRS_ALLOWED])
         visual_tyre = b[_S_VISUAL_TYRE]
+        tyre_age = b[_S_TYRE_AGE]
         ers_energy_j = struct.unpack_from("<f", b, _S_ERS_ENERGY)[0]
         ers_mode = b[_S_ERS_MODE]
         ers_harv = struct.unpack_from("<f", b, _S_ERS_HARV_MGUK)[0]
         ers_depl = struct.unpack_from("<f", b, ers_deployed_offset)[0]
 
         ers_pct = max(0.0, min(1.0, ers_energy_j / _ERS_MAX_JOULES))
+        ers_flow = self._ers_flow_from(ers_harv, ers_depl)
         tyre_compound = _VISUAL_TYRE.get(visual_tyre, "")
 
         fia_flag = _F1_FLAG_MAP.get(struct.unpack_from("<b", b, _S_FIA_FLAGS)[0], "")
@@ -1218,10 +1420,17 @@ class F12025Telemetry(TelemetrySource):
             d = self._data
             d.tc_level = int(tc)
             d.abs_level = int(abs_lvl)
+            d.fuel_mix = int(fuel_mix) if fuel_mix <= 3 else -1
+            d.brake_bias = int(brake_bias) if 0 < brake_bias < 100 else 0
             d.pit_limiter = pit_limiter
             d.fuel_remaining = max(0.0, fuel)
             d.fuel_capacity = max(1.0, fuel_cap)
             d.fuel_laps_remaining = max(0.0, fuel_laps)
+            # The MFD figure is a margin (+ spare / − short), which the
+            # clamp above throws away; the boards show it signed.
+            d.fuel_delta_laps = (round(fuel_laps, 2)
+                                 if math.isfinite(fuel_laps) else None)
+            d.tyre_age_laps = int(tyre_age) if tyre_age < 200 else -1
             if max_rpm > 0:
                 d.max_rpm = int(max_rpm)
             d.drs_available = drs_allowed
@@ -1230,7 +1439,88 @@ class F12025Telemetry(TelemetrySource):
             d.ers_deploy_mode = int(ers_mode)
             d.ers_harvested_lap = max(0.0, ers_harv)
             d.ers_deployed_lap = max(0.0, ers_depl)
+            d.ers_flow = ers_flow
             d.flag = fia_flag
+
+    # A counter must rise by more than this (J) between packets to count as
+    # flowing, and the state is held this long after the last rise — packets
+    # arrive at up to 60 Hz and a single quiet one must not blank the arrow.
+    _ERS_FLOW_MIN_J = 1.0
+    _ERS_FLOW_HOLD_S = 0.3
+
+    def _ers_flow_from(self, harvested: float, deployed: float) -> str:
+        """"deploy" / "harvest" / "" from the per-lap ERS counters.
+
+        F1 sends no deploy/harvest flag, only how much has gone each way this
+        lap; whichever counter rose since the last packet is what the car is
+        doing now. A fall is the counters resetting at the line, not a flow.
+        """
+        now = time.monotonic()
+        prev = getattr(self, "_ers_prev", None)
+        self._ers_prev = (harvested, deployed)
+        flow = ""
+        if prev is not None:
+            dh, dd = harvested - prev[0], deployed - prev[1]
+            if dd > self._ERS_FLOW_MIN_J and dd >= dh:
+                flow = "deploy"
+            elif dh > self._ERS_FLOW_MIN_J:
+                flow = "harvest"
+        if flow:
+            self._ers_flow, self._ers_flow_t = flow, now
+        elif now - getattr(self, "_ers_flow_t", 0.0) > self._ERS_FLOW_HOLD_S:
+            self._ers_flow = ""
+        return getattr(self, "_ers_flow", "")
+
+    def _parse_setups(self, data: bytes, idx: int):
+        """The player's on-throttle differential (the DIFF tile).
+
+        Unverified against a real console: the layout is the published one,
+        but whether the game updates it live when the diff is changed from
+        the wheel is not known, so each new value is logged once.
+        """
+        if len(data) not in _SETUP_LENGTHS or not 0 <= idx < 22:
+            return
+        diff = data[_HEADER_SIZE + idx * _SETUP_CAR_SIZE + _SETUP_ON_THROTTLE]
+        value = int(diff) if 0 < diff <= 100 else -1
+        if value != getattr(self, "_last_diff", None):
+            self._last_diff = value
+            log.info("Car setups: on-throttle diff %s", value)
+        with self._lock:
+            self._data.diff_on_throttle = value
+
+    def _parse_damage(self, data: bytes, idx: int):
+        stride = _damage_stride(len(data))
+        if not stride:
+            if not getattr(self, "_damage_layout_warned", False):
+                self._damage_layout_warned = True
+                log.warning("Car Damage packet of %d bytes matches no known "
+                            "layout — damage not shown. A --record capture "
+                            "would pin it down.", len(data))
+            return
+        car_start = _HEADER_SIZE + idx * stride
+        if idx >= 24 or car_start + stride > len(data):
+            return
+        b = data[car_start:]
+        wear = struct.unpack_from("<4f", b, _DMG_TYRE_WEAR)
+        first = _DMG_WING_FL - (_DMG_CAR_SIZE - stride)
+        vals = dict(zip(_DMG_FIELDS, b[first:first + len(_DMG_FIELDS)]))
+
+        def pct(v):
+            return max(0, min(100, int(v)))
+
+        with self._lock:
+            d = self._data
+            d.tyre_wear = _front_first(
+                round(max(0.0, min(100.0, w)) / 100.0, 4) for w in wear)
+            d.wing_damage = (pct(vals["wing_fl"]), pct(vals["wing_fr"]),
+                             pct(vals["wing_rear"]))
+            d.floor_damage = pct(vals["floor"])
+            d.diffuser_damage = pct(vals["diffuser"])
+            d.sidepod_damage = pct(vals["sidepod"])
+            d.gearbox_damage = pct(vals["gearbox"])
+            d.engine_damage = pct(vals["engine"])
+            d.drs_fault = bool(vals["drs_fault"])
+            d.ers_fault = bool(vals["ers_fault"])
 
     def _parse_telemetry2(self, data: bytes, idx: int):
         """Packet 16 — F1 2026 DLC: Active Aero + Boost (MOR) per car."""
@@ -1251,6 +1541,7 @@ class F12025Telemetry(TelemetrySource):
             d = self._data
             d.active_aero_mode = aero_mode
             d.active_aero_available = aero_available
+            d.boost_available = boost_available
             d.boost_active = boost_active
             if is_2026 and d.car_class != "formula1_2026":
                 d.car_class = "formula1_2026"
@@ -1346,13 +1637,20 @@ class F12025Telemetry(TelemetrySource):
                 # F1 2025 leaves the player's own name field empty; use a placeholder.
                 self._car_names[car_idx] = "YOU"
 
+            # Every car's team — the player's names the car, and every car's
+            # gives the timing rows and map dots a colour when the packet
+            # carries no livery colours (all but the 57-byte layout).
+            if team_id_is_u16:
+                team_id = struct.unpack_from("<H", data, car_start + 5)[0]
+            else:
+                team_id = data[car_start + 3]
+            team_colour = _TEAM_COLOURS.get(_TEAM_ID_MAP.get(team_id, ""))
+            if team_colour:
+                self._car_team_colours[car_idx] = team_colour
+
             # Capture player's name and team
             if car_idx == self._player_idx:
                 player_name = name   # actual parsed name ("PIASTRI") or "" if packet was empty
-                if team_id_is_u16:
-                    team_id = struct.unpack_from("<H", data, car_start + 5)[0]
-                else:
-                    team_id = data[car_start + 3]
                 player_team = _TEAM_ID_MAP.get(team_id, "")
                 player_team_id = int(team_id)
                 # Unmapped ids (e.g. the 2026 Season Pack teams) are logged at
@@ -1407,6 +1705,7 @@ class F12025Telemetry(TelemetrySource):
 
         time_left = struct.unpack_from('<H', data, _HEADER_SIZE + _SES_TIME_LEFT)[0]
         game_paused = bool(data[_HEADER_SIZE + _SES_GAME_PAUSED])
+        pit_limit = data[_HEADER_SIZE + _SES_PIT_LIMIT]
 
         # When the game resumes from pause, discard the current lap profile.
         # While paused, m_currentLapTimeMs keeps ticking but m_lapDistance is frozen.
@@ -1460,8 +1759,18 @@ class F12025Telemetry(TelemetrySource):
             d.total_laps = int(total_laps)
             d.game = "f1_25"
             d.safety_car = safety_car
+            if not safety_car:
+                d.safety_car_phase = ""
+            elif sc_raw == 3:
+                # Formation lap: reported as an SC status, but nobody is
+                # neutralised behind a car — no takeover, no delta.
+                d.safety_car_phase = "formation"
+            elif d.safety_car_phase in ("", "formation"):
+                # Joined mid-SC, or the event was missed: it is out there.
+                d.safety_car_phase = "deployed"
             d.session_time_remaining = float(time_left)
             d.game_paused = game_paused
+            d.pit_speed_limit = float(pit_limit)
             d.weather = weather
             d.track_temp = float(track_temp)
             d.air_temp = float(air_temp)

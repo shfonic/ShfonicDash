@@ -150,6 +150,8 @@
   .mk .del { margin-left: auto; padding: 2px 7px; font-size: calc(15px * var(--fscale)); line-height: 1;
     background: none; border: none; color: var(--dim); flex: none; }
   .mk .del:hover { color: var(--right); }
+  .mk .mv { margin-left: auto; padding: 2px 8px; font-size: calc(10px * var(--fscale)); flex: none; }
+  .mk .mv + .del { margin-left: 0; }
   .mk .meta { font-family: var(--mono); font-size: calc(9px * var(--fscale)); letter-spacing: .05em;
     text-transform: uppercase; color: var(--muted); background: var(--panel);
     border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; }
@@ -364,6 +366,18 @@
     <section>
       <p class="grp-title">Sections <span id="count" style="color:var(--dim)"></span></p>
       <ul class="marks" id="marks"><li class="none">No track loaded.</li></ul>
+    </section>
+
+    <section id="sectorsec" hidden>
+      <p class="grp-title">Sector lines <span id="sectorCount" style="color:var(--dim)"></span></p>
+      <div class="btns">
+        <button id="addSector" disabled>Add sector line at cursor</button>
+      </div>
+      <ul class="marks" id="sectorList" style="margin-top:8px"></ul>
+      <p class="hint" style="margin-top:8px">A sector line marks where the next sector
+        begins; the start/finish line always begins sector 1, so two lines make three
+        sectors. Place each one where the game splits the lap. Tap a line to put the
+        cursor on it, nudge with &minus;/+, then <b>Move here</b> to fine-tune.</p>
     </section>
 
     <div class="divider" id="exportdiv"></div>
@@ -710,6 +724,81 @@ function renderMarks() {
     host.appendChild(li);
   });
 }
+// ---- sector lines ----
+// A sector line is stored as {index, pos:[x,z], lap_dist_m}: `index` is the
+// sector it begins (S2 = 1, S3 = 2 — the recorder's convention, numbered by
+// the game's 0-based sector field), `pos` the world point the Dash detects a
+// crossing at, `lap_dist_m` the distance from S/F the map is drawn by.
+const SECTOR_MIN_GAP_M = 50;           // from S/F and from each other
+function sectorLine() {
+  const t = TRACK;
+  return (t.racing_line && t.racing_line.length) ? t.racing_line : t.left_edge;
+}
+function sectorPos(d) {
+  const t = TRACK, tot = total();
+  // On the centre of the track where both edges exist, else the line.
+  const l = posAtDistance(t.left_edge, d, tot), r = posAtDistance(t.right_edge, d, tot);
+  const p = (l && r) ? [(l[0] + r[0]) / 2, (l[1] + r[1]) / 2]
+                     : posAtDistance(sectorLine(), d, tot);
+  return p ? [Math.round(p[0] * 100) / 100, Math.round(p[1] * 100) / 100] : null;
+}
+function normaliseSectors() {
+  const secs = TRACK.sectors;
+  secs.sort((a, b) => a.lap_dist_m - b.lap_dist_m);
+  secs.forEach((s, i) => { s.index = i + 1; });
+}
+function sectorClash(d, skip) {
+  const tot = total();
+  if (d < SECTOR_MIN_GAP_M || d > tot - SECTOR_MIN_GAP_M)
+    return `Too close to the start/finish line (keep ${SECTOR_MIN_GAP_M} m away)`;
+  const near = TRACK.sectors.find((s, k) => k !== skip &&
+                                  Math.abs(s.lap_dist_m - d) < SECTOR_MIN_GAP_M);
+  return near ? `Too close to the S${near.index + 1} line` : null;
+}
+function placeSector(k) {           // k = index to move, or null to add
+  if (!TRACK) return;
+  const d = Math.round(cursor * 10) / 10;
+  const clash = sectorClash(d, k);
+  if (clash) { flash(clash); return; }
+  const pos = sectorPos(d);
+  if (!pos) { flash("This map has no line to place a sector on"); return; }
+  if (k == null) TRACK.sectors.push({ index: 0, pos, lap_dist_m: d });
+  else Object.assign(TRACK.sectors[k], { pos, lap_dist_m: d });
+  normaliseSectors(); markDirty();
+  renderSectors(); chips(); render();
+  flash(k == null ? `Sector line added at ${fmt(d)} m` : `Sector line moved to ${fmt(d)} m`);
+}
+function renderSectors() {
+  const host = $("sectorList"), secs = TRACK ? TRACK.sectors : [];
+  $("sectorCount").textContent = secs.length ? `(${secs.length + 1} sectors)` : "";
+  if (!secs.length) {
+    host.innerHTML = `<li class="none">No sector lines — the whole lap is one sector.</li>`;
+    return;
+  }
+  host.innerHTML = "";
+  secs.forEach((s, k) => {
+    const li = document.createElement("li");
+    li.className = "mk";
+    li.style.borderLeftColor = cssv("--sector");
+    li.innerHTML =
+      `<div class="top"><span class="tn" style="background:var(--sector)">S${s.index + 1}</span>` +
+      `<span class="nm">starts at ${fmt(s.lap_dist_m)} m</span>` +
+      `<button class="mv" title="Move this line to the cursor">Move here</button>` +
+      `<button class="del" title="Remove sector line" aria-label="Remove sector line">×</button></div>`;
+    onTap(li.querySelector(".mv"), e => { e.stopPropagation(); placeSector(k); });
+    onTap(li.querySelector(".del"), e => {
+      e.stopPropagation();
+      TRACK.sectors.splice(k, 1);
+      normaliseSectors(); markDirty();
+      renderSectors(); chips(); render();
+    });
+    onTap(li, () => {                  // cursor onto the line, to nudge from
+      cursor = s.lap_dist_m; $("scrub").value = Math.round(cursor); updateDist();
+    });
+    host.appendChild(li);
+  });
+}
+
 function setCursorText() {
   $("distv").textContent = fmt(cursor);
   $("pctv").textContent = `· ${(cursor/total()*100).toFixed(0)}% of lap`;
@@ -723,7 +812,7 @@ function refreshPending() {
 }
 function setEnabled(on) {
   ["scrub","nudgeDown","nudgeUp","setStart","setEnd","setApex","clearSel","turn","name",
-   "type","members","severity","overtake","add","download","copy"]
+   "type","members","severity","overtake","add","download","copy","addSector"]
     .forEach(id => $(id).disabled = !on);
 }
 function nudge(d) {
@@ -912,6 +1001,8 @@ function loadTrack(t) {
   $("scrub").max = Math.round(total()); $("scrub").value = 0;
   fillClassSel();
   $("notessec").hidden = false; $("notesdiv").hidden = false;
+  $("sectorsec").hidden = false;
+  normaliseSectors(); renderSectors();
   $("notes").value = t.notes || "";
   $("clsNotes").value = (activeClass && t.lines[activeClass] && t.lines[activeClass].notes) || "";
   $("oriRange").value = ORI; $("oriNum").value = ORI;
@@ -981,6 +1072,7 @@ function onTap(el, fn) {
   el.addEventListener("pointerup", e => { if (armed) { armed = false; fn(e); } });
 }
 $("scrub").addEventListener("input", e => { cursor = +e.target.value; updateDist(); });
+onTap($("addSector"), () => placeSector(null));
 onTap($("setStart"), () => {
   pending.start = cursor; refreshPending(); render(); flash("Start set · " + fmt(cursor) + " m"); });
 onTap($("setEnd"), () => {
@@ -1045,6 +1137,7 @@ function exportObj() {
     format_version: 1,
     game: t.game || "",
     track: t.track || "",
+    layout: t.layout || "",
     game_track_length_m: t.game_track_length_m || 0,
     notes: t.notes || "",
     orientation: Math.round((Number(ORI) || 0) * 100) / 100,

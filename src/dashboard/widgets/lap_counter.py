@@ -18,7 +18,8 @@ class LapCounterWidget(Widget):
         self._lbl_font    = load_ui(max(9,  int(height * 0.15)))
 
     def update(self, telemetry) -> None:
-        self._lap_number = int(getattr(telemetry, 'lap_number',  0))
+        from core.telemetry_model import shown_lap
+        self._lap_number = shown_lap(telemetry)
         self._total_laps = int(getattr(telemetry, 'total_laps',  0))
 
     def draw(self, surface: pygame.Surface) -> None:

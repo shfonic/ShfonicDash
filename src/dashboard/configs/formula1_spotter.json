@@ -1,5 +1,6 @@
 {
-    "name": "F1 Spotter",
+    "name": "Cockpit · Race + Spotter",
+    "description": "The race view with a radar of the cars around you",
     "skin": "hero",
     "groups": [
         {

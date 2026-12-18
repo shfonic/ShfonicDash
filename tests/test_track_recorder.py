@@ -818,3 +818,267 @@ def test_pit_exit_rejoins_on_proximity_when_no_limiter():
     assert rec.state == State.RECORDING          # still 40 m off the line
     rec._update_pit(_pit_frame(50.0, 0.0, in_pits=False, pit_limiter=False))
     assert rec.state == State.REVIEW             # on the line, no limiter → rejoined
+
+
+# ── Sources with no lap distance or pit flag (Forza Motorsport) ──────────────
+
+class _ForzaDriver(_Driver):
+    """The same laps as `_Driver`, reported the way Forza reports them: no lap
+    distance, no sector, never in the pits, and the layout in the track key."""
+
+    def __init__(self, rec: TrackRecorder, n: int = 120):
+        super().__init__(rec, n=n, car_class="fm", game="fm")
+
+    def _frame(self, u, offset, last_lap=0.0, in_pits=False, speed=100.0):
+        d = super()._frame(u, offset, last_lap=last_lap, speed=speed)
+        d.lap_distance = 0.0
+        d.sector = 0
+        d.in_pits = False
+        d.track = "Road Atlanta (Club)"
+        d.track_layout = "Club"
+        return d
+
+
+def _drive_forza_to_done(rec: TrackRecorder) -> _ForzaDriver:
+    d = _ForzaDriver(rec)
+    d.record_lap(offset=-6.0); rec.accept()
+    d.record_lap(offset=+6.0); rec.accept()
+    d.record_lap(offset=0.0); rec.accept()
+    assert rec.phase == Phase.DONE
+    return d
+
+
+def test_source_without_lap_distance_records_a_full_map():
+    rec = TrackRecorder(racing_attempts=1)
+    _drive_forza_to_done(rec)
+    tmap = rec.build_map()
+    assert len(tmap.left_edge) == _LINE_POINTS
+    assert len(tmap.lines["fm"]["racing_line"]) == _LINE_POINTS
+    # The odometer measured the lap: within a polyline's chord error of the
+    # mock circuit's length, not zero (which would collapse every station).
+    assert tmap.game_track_length_m == pytest.approx(_TRACK_LEN, rel=0.03)
+
+
+def test_odometer_line_spreads_round_the_whole_lap():
+    rec = TrackRecorder(racing_attempts=1)
+    _drive_forza_to_done(rec)
+    line = rec.build_map().lines["fm"]["racing_line"]
+    # Evenly spread by distance: no two consecutive stations sit on top of
+    # each other, and none is a lap's length apart.
+    steps = [math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(line, line[1:])]
+    assert min(steps) > 1.0
+    assert max(steps) < 3 * (_TRACK_LEN / _LINE_POINTS)
+
+
+def test_odometer_ignores_a_teleport_step():
+    rec = TrackRecorder(racing_attempts=1)
+    d = _ForzaDriver(rec)
+    rec.arm()
+    d.cross()
+    d.lap_around()
+    driven = rec._odo
+    # A reset to the other side of the circuit is not metres driven.
+    far = d._frame(0.5, 0.0)
+    far.pos_x += 500.0
+    rec.update(far)
+    assert rec._odo == pytest.approx(driven, abs=60.0)
+
+
+def test_layout_is_saved_with_the_map(tmp_path):
+    rec = TrackRecorder(racing_attempts=1)
+    _drive_forza_to_done(rec)
+    path = rec.save(str(tmp_path))
+    assert path.endswith("fm_road-atlanta-club.json")
+    with open(path, encoding="utf-8") as fh:
+        data = json.load(fh)
+    assert data["track"] == "Road Atlanta (Club)"
+    assert data["layout"] == "Club"
+    assert TrackMap.from_dict(data).layout == "Club"
+
+
+def test_layout_survives_load_and_resave(tmp_path):
+    tmap = TrackMap(game="fm", track="Road Atlanta (Club)", layout="Club")
+    rec = TrackRecorder()
+    rec.load_existing(tmap)
+    assert rec.build_map().layout == "Club"
+
+
+def test_maps_without_a_layout_still_load():
+    assert TrackMap.from_dict({"game": "f1_25", "track": "Melbourne"}).layout == ""
+
+
+def test_game_without_pit_flag_offers_no_pit_pass():
+    rec = TrackRecorder(racing_attempts=1)
+    _drive_forza_to_done(rec)
+    assert not rec.supports_pit
+    assert not rec.can_add_pit
+    rec.redrive_pit()
+    rec.start_pit_lane()
+    assert rec.state == State.DONE      # neither entered a pass it could never finish
+
+
+def test_f1_still_offers_the_pit_pass():
+    rec = TrackRecorder(racing_attempts=1)
+    _drive_to_done(rec)
+    assert rec.supports_pit and rec.can_add_pit
+
+
+def test_forza_run_up_starts_the_recording_at_the_line():
+    """Forza's run-up ends with the lap clock falling back to ~0 and no lap
+    tick; the recorder must start there, not a whole lap later."""
+    rec = TrackRecorder(racing_attempts=1)
+    d = _ForzaDriver(rec)
+    rec.arm()
+    # Run-up: same lap number, clock running, approaching the line.
+    for i in range(1, 30):
+        f = d._frame(0.95 + i * 0.0016, 0.0)
+        f.lap_time = i * 0.1
+        rec.update(f)
+    assert rec.state != State.RECORDING
+    f = d._frame(0.0, 0.0)
+    f.lap_time = 0.016               # the clock restarts at the line
+    rec.update(f)
+    assert rec.state == State.RECORDING
+
+
+def test_forza_flashback_is_not_a_line_crossing():
+    rec = TrackRecorder(racing_attempts=1)
+    d = _ForzaDriver(rec)
+    rec.arm()
+    d.cross()
+    d.lap_around()
+    assert rec.state == State.RECORDING
+    f = d._frame(0.1, 0.0)           # teleported back near the start
+    f.lap_time = 0.2
+    rec.update(f)
+    assert rec.state == State.ARMED  # discarded and re-armed, not "captured"
+
+
+# --- Sector lines marked by hand (v0.155.0) -----------------------------------
+
+def _dist_frac(u: float, steps: int = 4000) -> float:
+    """How far round the mock circuit lap fraction `u` is, by distance — the
+    scale a recorded map uses. The mock's `u` is not distance-proportional."""
+    def length(to):
+        pts = [mock._track_point(to * i / steps) for i in range(steps + 1)]
+        return sum(math.dist(a, b) for a, b in zip(pts, pts[1:]))
+    return length(u) / length(1.0)
+
+
+def _at(d: "_Driver", u: float):
+    """Put the car at lap fraction u (on the racing line) for one frame."""
+    d.rec.update(d._frame(u, 0.0))
+
+
+def _forza_done_with_marks(us=(0.3, 0.7)):
+    rec = TrackRecorder(racing_attempts=1)
+    d = _drive_forza_to_done(rec)
+    assert rec.can_mark_sectors and not rec.has_sectors
+    rec.start_sector_marks()
+    assert rec.phase == Phase.SECTORS and rec.state == State.RECORDING
+    notes = []
+    for u in us:
+        _at(d, u)
+        notes.append(rec.mark_sector())
+    return rec, d, notes
+
+
+def test_two_taps_mark_three_sectors():
+    rec, _d, notes = _forza_done_with_marks()
+    assert notes == ["SECTOR 2 MARKED", "SECTOR 3 MARKED"]
+    assert rec.state == State.REVIEW
+    rec.accept()
+    assert rec.state == State.DONE and rec.phase == Phase.DONE
+    secs = rec.build_map().sectors
+    assert [s["index"] for s in secs] == [1, 2]
+    length = rec.build_map().game_track_length_m
+    assert secs[0]["lap_dist_m"] == pytest.approx(_dist_frac(0.3) * length, rel=0.03)
+    assert secs[1]["lap_dist_m"] == pytest.approx(_dist_frac(0.7) * length, rel=0.03)
+
+
+def test_marks_taken_out_of_order_are_sorted():
+    rec, _d, _ = _forza_done_with_marks(us=(0.7, 0.3))
+    rec.accept()
+    secs = rec.build_map().sectors
+    assert secs[0]["lap_dist_m"] < secs[1]["lap_dist_m"]
+    assert [s["index"] for s in secs] == [1, 2]
+
+
+def test_the_sector_timer_finds_the_lines_where_they_were_marked():
+    from core.sector_timer import sector_fractions
+    rec, _d, _ = _forza_done_with_marks()
+    rec.accept()
+    f = sector_fractions(rec.build_map().to_dict())
+    assert f == pytest.approx([_dist_frac(0.3), _dist_frac(0.7)], abs=0.01)
+
+
+def test_a_tap_near_start_finish_or_the_last_mark_is_refused():
+    rec = TrackRecorder(racing_attempts=1)
+    d = _drive_forza_to_done(rec)
+    rec.start_sector_marks()
+    _at(d, 0.005)
+    assert rec.mark_sector() == "TOO CLOSE TO START/FINISH"
+    _at(d, 0.4)
+    assert rec.mark_sector() == "SECTOR 2 MARKED"
+    _at(d, 0.402)
+    assert rec.mark_sector() == "TOO CLOSE TO THE LAST MARK"
+    assert rec.sector_taps == 1 and rec.state == State.RECORDING
+
+
+def test_redo_clears_the_marks_and_cancel_keeps_the_old_lines():
+    rec, d, _ = _forza_done_with_marks()
+    rec.accept()
+    before = [dict(s) for s in rec.sectors]
+    assert rec.has_sectors
+    rec.start_sector_marks()
+    _at(d, 0.2); rec.mark_sector()
+    _at(d, 0.5); rec.mark_sector()
+    rec.redo()
+    assert rec.sector_taps == 0 and rec.state == State.RECORDING
+    rec.cancel_sector_marks()
+    assert rec.state == State.DONE and rec.sectors == before
+
+
+def test_re_marking_a_saved_map_replaces_its_lines():
+    rec, d, _ = _forza_done_with_marks()
+    rec.accept()
+    saved = rec.build_map()
+    rec2 = TrackRecorder(racing_attempts=1)
+    d2 = _ForzaDriver(rec2)
+    rec2.load_existing(saved)
+    assert rec2.has_sectors and rec2.can_mark_sectors
+    rec2.start_sector_marks()
+    _at(d2, 0.25); rec2.mark_sector()
+    _at(d2, 0.6); rec2.mark_sector()
+    rec2.accept()
+    length = saved.game_track_length_m
+    assert rec2.build_map().sectors[0]["lap_dist_m"] == pytest.approx(
+        _dist_frac(0.25) * length, rel=0.03)
+    # Everything else on the map is untouched.
+    assert rec2.build_map().left_edge == saved.left_edge
+
+
+def test_marking_ignores_lap_crossings():
+    rec, d, _ = _forza_done_with_marks(us=(0.3,))
+    d.cross()                                   # a lap ticks over mid-marking
+    assert rec.state == State.RECORDING and rec.sector_taps == 1
+
+
+def test_nothing_to_mark_against_means_no_marking():
+    rec = TrackRecorder(racing_attempts=1)
+    assert not rec.can_mark_sectors
+    rec.start_sector_marks()
+    assert not rec.sector_mode
+
+
+def test_f1_reports_its_own_sectors_so_marking_is_not_offered():
+    rec = TrackRecorder(racing_attempts=1)
+    d = _Driver(rec)                            # f1_25
+    d.record_lap(offset=-6.0); rec.accept()
+    d.record_lap(offset=+6.0); rec.accept()
+    d.record_lap(offset=0.0); rec.accept()
+    assert rec.phase == Phase.DONE
+    assert not rec.supports_sector_marks and not rec.can_mark_sectors
+    rec.start_sector_marks()
+    assert not rec.sector_mode
+    assert rec.has_sectors                      # captured from the game's field

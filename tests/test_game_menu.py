@@ -30,7 +30,7 @@ class TestEnabledGames:
     def test_disabled_games_are_hidden(self):
         m = _menu({"enabled_games": {"pcars2": False, "fh6": False}})
         ids = [g["id"] for g in m._enabled_games()]
-        assert ids == ["f1_25", "fm", "gt7"]
+        assert ids == ["f1_25", "f1_17", "fm", "gt7"]
 
     def test_unknown_ids_in_config_are_ignored(self):
         m = _menu({"enabled_games": {"gt99": False}})
@@ -42,9 +42,16 @@ class TestEnabledGames:
         assert len(m._enabled_games()) == len(game_menu._GAMES)
 
 
+# Enough games disabled to leave exactly four / two on the menu. Named by id
+# rather than by count because that is what the config holds; update these
+# when the roster grows, which is the point of the assertions below.
+_LEAVES_FOUR = {"gt7": False, "f1_17": False}
+_LEAVES_TWO  = {"fh6": False, "fm": False, "gt7": False, "f1_17": False}
+
+
 class TestAdaptiveGrid:
     def test_four_games_one_row(self):
-        m = _menu({"enabled_games": {"gt7": False}})
+        m = _menu({"enabled_games": dict(_LEAVES_FOUR)})
         buttons = m._build_buttons()
         assert len(buttons) == 4
         assert len({rect.y for _, rect in buttons}) == 1
@@ -56,11 +63,11 @@ class TestAdaptiveGrid:
         assert len({rect.y for _, rect in buttons}) == 2
 
     def test_two_games_widen(self):
-        m = _menu({"enabled_games": {"fh6": False, "fm": False, "gt7": False}})
+        m = _menu({"enabled_games": dict(_LEAVES_TWO)})
         buttons = m._build_buttons()
         assert len(buttons) == 2
         wide = buttons[0][1].width
-        four = _menu({"enabled_games": {"gt7": False}})._build_buttons()
+        four = _menu({"enabled_games": dict(_LEAVES_FOUR)})._build_buttons()
         assert wide > four[0][1].width
 
     def test_tile_content_fits_inside_tiles(self):

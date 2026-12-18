@@ -62,10 +62,12 @@ def set_cache_dir(path):
 # v16: the driver's own post-session metadata (excluded / has_notes) plus the
 # conditions (weather, air/track temp) that were scanned but never indexed —
 # needed to filter a test session out of every record and, later, to compare
-# setups within a conditions band).
+# setups within a conditions band; v17: the standing-start lap — a Forza
+# Motorsport hotlap's first lap, and a race's first lap in games that count
+# laps from 0 — left out of the consistency maths like race lap 1 always was).
 # A mismatch (or a corrupt DB file) drops and recreates the table; sync()
 # then repopulates from the CSVs.
-SCHEMA_VERSION = 16
+SCHEMA_VERSION = 17
 
 _CREATE_SQL = """
 CREATE TABLE IF NOT EXISTS sessions (

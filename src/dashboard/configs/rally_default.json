@@ -1,5 +1,6 @@
 {
     "name": "Rally",
+    "description": "Rev gauge, distance, tyres and pedals for stages",
     "skin": "rally",
     "widgets": [
         { "type": "ShiftLightsWidget", "x": 0,   "y": 0,   "width": 800, "height": 32, "count": 16 },

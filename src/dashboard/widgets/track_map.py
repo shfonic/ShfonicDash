@@ -243,11 +243,16 @@ class MiniMapWidget(_MapWidget):
     Options:
         range_m      metres of track visible from the car to the top edge.
         car_offset   where the car sits vertically, 0 = top, 1 = bottom.
+        road         fill the track surface between the edges, so the shape
+                     of the corner reads at a glance rather than as two
+                     hairlines (the tile boards' frameless black ground).
     """
 
     def __init__(self, x: int, y: int, width: int, height: int,
-                 range_m: float = 150.0, car_offset: float = 0.72):
+                 range_m: float = 150.0, car_offset: float = 0.72,
+                 road: bool = False):
         super().__init__(x, y, width, height)
+        self.road = bool(road)
         self.range_m = float(range_m)
         self.car_offset = max(0.1, min(0.9, float(car_offset)))
 
@@ -291,9 +296,14 @@ class MiniMapWidget(_MapWidget):
             return [(int(cx - p[0] * scale), int(cy - p[1] * scale))
                     for p in local]
 
-        for edge in (geom['left'], geom['right']):
+        left, right = geom['left'], geom['right']
+        if self.road and len(left) >= 2 and len(right) >= 2:
+            surface_pts = to_screen(left) + to_screen(right)[::-1]
+            pygame.draw.polygon(surface, DS.BORDER2, surface_pts)
+        edge_colour = DS.TEXT3 if self.road else DS.BORDER2
+        for edge in (left, right):
             if len(edge) >= 2:
-                pygame.draw.lines(surface, DS.BORDER2, False, to_screen(edge), 2)
+                pygame.draw.lines(surface, edge_colour, False, to_screen(edge), 2)
 
         car = (int(cx), int(cy))
         pygame.draw.polygon(surface, DS.AMBER,

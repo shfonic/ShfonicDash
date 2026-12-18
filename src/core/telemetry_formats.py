@@ -15,6 +15,11 @@ TELEMETRY_INFO = {
         "format": "UDP Format 2024-2026",
         "setup":  "Game Settings > Telemetry > UDP On, Format 2025/2026",
     },
+    "f1_17": {
+        "port":   20777,
+        "format": "UDP Format 2017 (legacy)",
+        "setup":  "Game Options > Settings > UDP Telemetry: On, Format 2017",
+    },
     "pcars2": {
         "port":   5606,
         "format": "Project CARS 2 UDP",

@@ -189,11 +189,12 @@ class FlagAlert:
 
 
 def draw_flag_edge(surface: pygame.Surface, flag: str, safety_car: str = "",
-                   ticks_ms: int = None) -> bool:
+                   ticks_ms: int = None, banner: bool = True) -> bool:
     """Frame the screen in the active flag's colour. Returns whether it drew.
 
     Safety car outranks the flag: a yellow is shown alongside an SC, and the
-    SC is the more specific instruction.
+    SC is the more specific instruction. `banner=False` keeps to the frame —
+    for when a full-screen readout already says what the flag is.
     """
     key = safety_car or flag
     name = _EDGE_COLOURS.get(key)
@@ -205,7 +206,7 @@ def draw_flag_edge(surface: pygame.Surface, flag: str, safety_car: str = "",
 
     if ticks_ms is None:
         ticks_ms = pygame.time.get_ticks()
-    label = _FLAGS[key][1] if key in _BANNER_FLAGS else None
+    label = _FLAGS[key][1] if banner and key in _BANNER_FLAGS else None
     ring = _edge_surface(tuple(colour)[:3], surface.get_size(), label)
     ring.set_alpha(int(255 * edge_level(key, ticks_ms)))
     surface.blit(ring, (0, 0))

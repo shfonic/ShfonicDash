@@ -1,5 +1,6 @@
 {
     "name": "Hypercar",
+    "description": "Minimal: speed, gear, one dial and fuel",
     "skin": "minimal",
     "widgets": [
         { "type": "ShiftLightsWidget", "x": 0,   "y": 0,   "width": 800, "height": 24, "count": 20 },

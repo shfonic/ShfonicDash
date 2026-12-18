@@ -1,5 +1,6 @@
 {
-    "name": "F1 2026 Qualifying",
+    "name": "Cockpit · Qualifying",
+    "description": "Delta and rev arc, sector times and the qualifying table",
     "skin": "hero",
     "groups": [
         {
@@ -131,17 +132,10 @@
             "height": 354
         },
         {
-            "type": "DRSWidget",
+            "type": "AeroWidget",
             "x": 568,
             "y": 38,
-            "width": 110,
-            "height": 64
-        },
-        {
-            "type": "AeroWidget",
-            "x": 686,
-            "y": 38,
-            "width": 110,
+            "width": 228,
             "height": 64
         }
     ]

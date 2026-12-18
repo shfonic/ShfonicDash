@@ -46,12 +46,16 @@ CORE_MODULES = [
     "summary_data.py",
     "insights.py",
     "config_store.py",
+    # The wheel FFB crib sheet: pure stdlib, and its table travels as a bundled
+    # asset (below) so the offline app renders the same sheet the Pi does.
+    "wheel_settings.py",
     # Writes the driver's notes / exclude flag into a session CSV. Pure stdlib
     # + sessionlog, so it runs under Pyodide: the offline app edits its own
     # OPFS copy and pushes the file back to the Pi (PUT /<file>.csv).
     "session_notes.py",
 ]
-CORE_ASSETS = ["session_viewer.html", "track_viewer.html"]
+CORE_ASSETS = ["session_viewer.html", "track_viewer.html",
+               "wheel_rs50_xbox.json"]
 # Only images web_app actually emits under /app/img/. The header uses the
 # cropped, theme-aware wordmarks (logo-{dark,light}-header.png, ~50 KB each); the
 # full 1536x1024 splash lockups (logo-dark/light.png, up to 2 MB) are not served

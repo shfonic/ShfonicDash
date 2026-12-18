@@ -1,5 +1,6 @@
 {
-    "name": "Forza Horizon 6 Road",
+    "name": "Road",
+    "description": "Speed, rev sweep, power and torque for road driving",
     "skin": "road",
     "groups": [
         {
