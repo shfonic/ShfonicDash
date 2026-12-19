@@ -785,12 +785,17 @@ class App:
         try:
             from sessionlog import records
             records.set_cache_dir(self._logs_dir)
-            bests = [h.best_lap_time
+            # combo_history returns dicts (records._to_record). Reading them
+            # as attributes raised on every lookup from v0.129.0 to v0.166.2,
+            # and the debug-level log hid it: TO BEAT never had a figure.
+            bests = [h.get("best_lap_time")
                      for h in records.combo_history(*combo)
-                     if h.best_lap_time]
+                     if h.get("best_lap_time")]
             self._rim_to_beat = min(bests) if bests else 0.0
         except Exception as e:                  # noqa: BLE001 — optional read
-            logging.getLogger("rim").debug("to-beat lookup failed: %s", e)
+            # Latched per combo, so this logs once per track/car/session —
+            # loud enough to be seen in dashboard.log, never a flood.
+            logging.getLogger("rim").warning("to-beat lookup failed: %s", e)
         return self._rim_to_beat
 
     def _rim_target(self, data, manager):

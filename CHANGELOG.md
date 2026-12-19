@@ -11,6 +11,16 @@ history remains in git.
 
 ---
 
+## [0.166.3] — TO BEAT finally has something to beat (2026-12-19)
+
+- **TO BEAT now shows your best earlier lap.** The time-trial board's TO BEAT
+  tile, and the steering-wheel display's TO BEAT on the stopped-car screen, are
+  meant to show your best lap at this track with this car from earlier
+  sessions. The lookup read the history the wrong way and failed every time,
+  quietly, so both always said there was no earlier session. Fixed, with a test
+  that runs the real lookup against session files, and a failure is now logged
+  where you can see it.
+
 ## [0.166.2] — Tile dashboards, a display on the wheel, and Forza Motorsport grows up (2026-12-18)
 
 Four months of work since 0.113.1, condensed. The full per-release detail is
